@@ -2,6 +2,7 @@ import { getDb } from "@/lib/db";
 import Decimal from "decimal.js";
 import { PartyType, EntryType, InvoiceType, StockTransactionType, PaymentMode } from "@/generated/prisma/client";
 import { cache } from "react";
+import { parseAdditionalExpensesFromNotes } from "@/lib/utils";
 
 // Helper function to calculate stock valuation at cost price as of a target date
 async function getStockValuation(asOfDate: Date) {
@@ -205,366 +206,555 @@ export const getBalanceSheetData = cache(async (asOf: Date | string) => {
   const db = await getDb();
   const targetDate = new Date(asOf);
 
-  // --- ASSETS ---
-  // A. Cash & Bank & Digital Wallet balances (derived from CashBookEntries up to targetDate)
+  // 1. Assets
+  // Cash/Bank/Wallet
   const cashEntries = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate } },
-    select: { amount: true, type: true, paymentMethod: true }
+    where: { paymentMethod: "CASH", entryDate: { lte: targetDate } }
   });
-
-  let cashBalance = new Decimal(0);
-  let bankBalance = new Decimal(0);
-  let digitalBalance = new Decimal(0); // eSewa / Khalti
-
-  for (const ce of cashEntries) {
-    const amt = new Decimal(ce.amount);
-    const sign = ce.type === "RECEIVED" ? 1 : -1;
-    const value = amt.times(sign);
-
-    if (ce.paymentMethod === "CASH") cashBalance = cashBalance.plus(value);
-    else if (ce.paymentMethod === "BANK" || ce.paymentMethod === "CHEQUE") bankBalance = bankBalance.plus(value);
-    else digitalBalance = digitalBalance.plus(value);
+  let cash = new Decimal(0);
+  for (const entry of cashEntries) {
+    if (entry.type === "RECEIVED") cash = cash.plus(entry.amount);
+    else cash = cash.minus(entry.amount);
   }
 
-  // B. Accounts Receivable (AR Customer ledger running balance balances as of targetDate)
-  const customers = await db.customer.findMany({ select: { id: true, openingBalance: true } });
-  let accountsReceivable = new Decimal(0);
+  const bankEntries = await db.cashBookEntry.findMany({
+    where: { paymentMethod: "BANK", entryDate: { lte: targetDate } }
+  });
+  let bank = new Decimal(0);
+  for (const entry of bankEntries) {
+    if (entry.type === "RECEIVED") bank = bank.plus(entry.amount);
+    else bank = bank.minus(entry.amount);
+  }
 
+  const walletEntries = await db.cashBookEntry.findMany({
+    where: { paymentMethod: { in: ["ESEWA", "KHALTI"] }, entryDate: { lte: targetDate } }
+  });
+  let digital = new Decimal(0);
+  for (const entry of walletEntries) {
+    if (entry.type === "RECEIVED") digital = digital.plus(entry.amount);
+    else digital = digital.minus(entry.amount);
+  }
+
+  // Receivables
+  const customers = await db.customer.findMany({});
+  let customerOpening = new Decimal(0);
   for (const c of customers) {
-    const entries = await db.ledgerEntry.findMany({
-      where: { partyType: "CUSTOMER", partyId: c.id, entryDate: { lte: targetDate } },
-      select: { amount: true, entryType: true }
-    });
-
-    let debits = new Decimal(c.openingBalance);
-    let credits = new Decimal(0);
-    for (const e of entries) {
-      if (e.entryType === "DEBIT") debits = debits.plus(e.amount);
-      else credits = credits.plus(e.amount);
-    }
-    const balance = debits.minus(credits);
-    if (balance.greaterThan(0)) {
-      accountsReceivable = accountsReceivable.plus(balance);
-    }
+    customerOpening = customerOpening.plus(c.openingBalance || 0);
   }
-
-  // C. Inventory valuation (using getStockValuation helper as of targetDate)
-  const inventoryValue = await getStockValuation(targetDate);
-
-  // D. Fixed Assets Cost & Accumulated Depreciation
-  const assets = await db.fixedAsset.findMany({
-    where: { purchaseDate: { lte: targetDate } },
-    select: { id: true, purchasePrice: true }
+  const invoices = await db.salesInvoice.findMany({
+    where: { status: { not: "CANCELLED" }, invoiceDate: { lte: targetDate } }
   });
-
-  let assetsCost = new Decimal(0);
-  let accumDepreciation = new Decimal(0);
-
-  for (const a of assets) {
-    assetsCost = assetsCost.plus(a.purchasePrice);
-
-    const depAgg = await db.depreciationEntry.aggregate({
-      where: { assetId: a.id, createdAt: { lte: targetDate } },
-      _sum: { amount: true }
-    });
-    accumDepreciation = accumDepreciation.plus(depAgg._sum.amount || 0);
+  let totalInvoiced = new Decimal(0);
+  for (const inv of invoices) {
+    totalInvoiced = totalInvoiced.plus(inv.totalAmount);
   }
+  const returns = await db.salesReturn.findMany({
+    where: { returnDate: { lte: targetDate } },
+    include: { invoice: true }
+  });
+  let totalReturned = new Decimal(0);
+  for (const ret of returns) {
+    totalReturned = totalReturned.plus(ret.totalAmount || 0);
+  }
+  const payments = await db.payment.findMany({
+    where: { partyType: "CUSTOMER", paymentDate: { lte: targetDate } }
+  });
+  let totalPaid = new Decimal(0);
+  for (const pm of payments) {
+    totalPaid = totalPaid.plus(pm.amount);
+  }
+  const receivables = customerOpening.plus(totalInvoiced).minus(totalPaid).minus(totalReturned);
 
-  const netFixedAssets = assetsCost.minus(accumDepreciation);
-  const totalAssets = cashBalance.plus(bankBalance).plus(digitalBalance).plus(accountsReceivable).plus(inventoryValue).plus(netFixedAssets);
-
-  // --- LIABILITIES ---
-  // E. Accounts Payable (AP Supplier ledger balances as of targetDate)
-  const suppliers = await db.supplier.findMany({ select: { id: true, openingBalance: true } });
-  let accountsPayable = new Decimal(0);
-
+  // Inventory & COGS
+  const suppliers = await db.supplier.findMany({});
+  let supplierOpening = new Decimal(0);
   for (const s of suppliers) {
-    const entries = await db.ledgerEntry.findMany({
-      where: { partyType: "SUPPLIER", partyId: s.id, entryDate: { lte: targetDate } },
-      select: { amount: true, entryType: true }
-    });
-
-    let debits = new Decimal(0);
-    let credits = new Decimal(s.openingBalance);
-    for (const e of entries) {
-      if (e.entryType === "CREDIT") credits = credits.plus(e.amount);
-      else debits = debits.plus(e.amount);
-    }
-    const balance = credits.minus(debits);
-    if (balance.greaterThan(0)) {
-      accountsPayable = accountsPayable.plus(balance);
+    supplierOpening = supplierOpening.plus(s.openingBalance || 0);
+  }
+  const supLedgers = await db.ledgerEntry.findMany({
+    where: { partyType: "SUPPLIER", entryDate: { lte: targetDate } }
+  });
+  let goodsReceiptSubtotal = new Decimal(0);
+  let totalInputVat = new Decimal(0);
+  for (const entry of supLedgers) {
+    if (entry.entryType === "CREDIT") {
+      const amt = new Decimal(entry.amount);
+      const isVatApplied = entry.description ? entry.description.toLowerCase().includes("vat") : false;
+      const sub = isVatApplied ? amt.dividedBy(1.13) : amt;
+      goodsReceiptSubtotal = goodsReceiptSubtotal.plus(sub);
+      if (isVatApplied) {
+        totalInputVat = totalInputVat.plus(amt.minus(sub));
+      }
     }
   }
 
-  const totalLiabilities = accountsPayable; // loans placeholder could be added if needed
+  const cogsTrans = await db.stockTransaction.findMany({
+    where: {
+      createdAt: { lte: targetDate },
+      type: { in: ["SALE_OUT", "PROJECT_ISSUE"] }
+    }
+  });
+  let cogsBalance = new Decimal(0);
+  for (const st of cogsTrans) {
+    const qty = new Decimal(st.quantity).abs();
+    const cost = new Decimal(st.unitCost || 0);
+    cogsBalance = cogsBalance.plus(qty.times(cost));
+  }
+  const retTrans = await db.stockTransaction.findMany({
+    where: { createdAt: { lte: targetDate }, type: "RETURN_IN" }
+  });
+  for (const st of retTrans) {
+    const qty = new Decimal(st.quantity).abs();
+    const cost = new Decimal(st.unitCost || 0);
+    cogsBalance = cogsBalance.minus(qty.times(cost));
+  }
+  const inventory = goodsReceiptSubtotal.minus(cogsBalance);
 
-  // --- EQUITY (Owner Capital + Retained Earnings) ---
-  // Dynamically calculate Capital contributions from the cash book up to targetDate
-  const capitalEntries = await db.cashBookEntry.findMany({
+  // Fixed Assets and Accum Depreciation
+  const fixedCost = new Decimal(0);
+  const accumDep = new Decimal(0);
+  const netFixed = fixedCost.minus(accumDep);
+
+  const totalAssets = cash.plus(bank).plus(digital).plus(receivables).plus(inventory).plus(netFixed);
+
+  // 2. Liabilities
+  let supCredits = new Decimal(0);
+  let supDebits = new Decimal(0);
+  for (const entry of supLedgers) {
+    if (entry.entryType === "CREDIT") supCredits = supCredits.plus(entry.amount);
+    else supDebits = supDebits.plus(entry.amount);
+  }
+  const payables = supplierOpening.plus(supCredits).minus(supDebits);
+
+  let totalOutputVat = new Decimal(0);
+  for (const inv of invoices) {
+    totalOutputVat = totalOutputVat.plus(inv.vatAmount);
+  }
+  let totalReturnVat = new Decimal(0);
+  for (const ret of returns) {
+    const hasVat = ret.invoice?.vatAmount ? new Decimal(ret.invoice.vatAmount).greaterThan(0) : false;
+    if (hasVat) {
+      const amt = new Decimal(ret.totalAmount);
+      const subtotal = amt.dividedBy(1.13);
+      totalReturnVat = totalReturnVat.plus(amt.minus(subtotal));
+    }
+  }
+  const vatPayable = totalOutputVat.minus(totalReturnVat).minus(totalInputVat);
+  const totalLiabilities = payables.plus(vatPayable);
+
+  // 3. Equity
+  const cbCapital = await db.cashBookEntry.findMany({
     where: {
       entryDate: { lte: targetDate },
-      type: "RECEIVED",
       OR: [
-        { description: { contains: "capital", mode: "insensitive" } },
-        { description: { contains: "equity", mode: "insensitive" } },
-        { description: { contains: "contribution", mode: "insensitive" } },
-        { referenceType: "FINANCING" }
+        { referenceType: null },
+        { referenceType: { notIn: ["INVOICE", "PURCHASE", "EXPENSE", "INCOME", "SALES_RETURN", "PROJECT"] } }
       ]
-    },
-    select: { amount: true }
+    }
   });
-  let startingCapital = new Decimal(0);
-  for (const ce of capitalEntries) {
-    startingCapital = startingCapital.plus(ce.amount);
+  let capital = new Decimal(0);
+  let drawings = new Decimal(0);
+  for (const cb of cbCapital) {
+    if (cb.type === "RECEIVED") {
+      capital = capital.plus(cb.amount);
+    }
   }
+  const netCapital = capital.minus(drawings);
 
-  // Calculate Retained Earnings dynamically from cumulative net profits/losses up to targetDate
-  const allInvoices = await db.salesInvoice.findMany({
-    where: { invoiceDate: { lte: targetDate }, status: { not: "CANCELLED" } },
-    select: { subtotal: true, discountAmount: true }
-  });
-  let totalRevenue = new Decimal(0);
-  for (const inv of allInvoices) {
-    totalRevenue = totalRevenue.plus(new Decimal(inv.subtotal).minus(inv.discountAmount));
+  // Profit/Loss (Retained Earnings) = Total Revenue - Total Expense
+  // Revenue = Sales Revenue + Income
+  let retailSales = new Decimal(0);
+  let wholesaleSales = new Decimal(0);
+  let projectSales = new Decimal(0);
+  for (const inv of invoices) {
+    const taxableSales = new Decimal(inv.totalAmount).minus(inv.vatAmount);
+    if (inv.invoiceType === "RETAIL") retailSales = retailSales.plus(taxableSales);
+    else if (inv.invoiceType === "WHOLESALE") wholesaleSales = wholesaleSales.plus(taxableSales);
+    else if (inv.invoiceType === "PROJECT") projectSales = projectSales.plus(taxableSales);
   }
+  const salesRevenue = retailSales.plus(wholesaleSales).plus(projectSales);
 
-  const allSoldTransactions = await db.stockTransaction.findMany({
-    where: { createdAt: { lte: targetDate }, type: { in: ["SALE_OUT", "PROJECT_ISSUE"] } },
-    select: { productId: true, quantity: true, unitCost: true }
+  const allIncomes = await db.income.findMany({
+    where: { incomeDate: { lte: targetDate } }
   });
-  let totalCogs = new Decimal(0);
-  for (const st of allSoldTransactions) {
-    const qty = new Decimal(st.quantity).abs();
-    const variant = await db.productVariant.findFirst({
-      where: { productId: st.productId, isActive: true },
-      orderBy: { effectiveDate: "desc" },
-      select: { purchasePrice: true }
-    });
-    const cost = variant ? new Decimal(variant.purchasePrice) : new Decimal(st.unitCost);
-    totalCogs = totalCogs.plus(qty.times(cost));
+  let otherIncome = new Decimal(0);
+  for (const inc of allIncomes) {
+    otherIncome = otherIncome.plus(inc.amount);
   }
+  const totalRevenue = salesRevenue.plus(otherIncome);
 
-  const allExpenses = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate }, type: "PAID", partyId: null },
-    select: { amount: true }
+  const allExpenses = await db.expense.findMany({
+    where: { expenseDate: { lte: targetDate } }
   });
-  let totalExpenses = new Decimal(0);
+  let totalDbExpense = new Decimal(0);
   for (const exp of allExpenses) {
-    totalExpenses = totalExpenses.plus(exp.amount);
+    totalDbExpense = totalDbExpense.plus(exp.amount);
   }
+  const totalExpense = cogsBalance.plus(totalDbExpense);
 
-  const depEntriesVal = await db.depreciationEntry.aggregate({
-    where: { createdAt: { lte: targetDate } },
-    _sum: { amount: true }
-  });
-  const totalDepreciation = new Decimal(depEntriesVal._sum.amount || 0);
-
-  const retainedEarnings = totalRevenue.minus(totalCogs).minus(totalExpenses).minus(totalDepreciation);
-  const totalEquity = startingCapital.plus(retainedEarnings);
+  const retainedEarnings = totalRevenue.minus(totalExpense);
+  const totalEquity = netCapital.plus(retainedEarnings);
 
   return {
     asOf: targetDate.toLocaleDateString(),
     assets: {
-      cash: cashBalance.toString(),
-      bank: bankBalance.toString(),
-      digital: digitalBalance.toString(),
-      receivables: accountsReceivable.toString(),
-      inventory: inventoryValue.toString(),
-      fixedCost: assetsCost.toString(),
-      accumDepreciation: accumDepreciation.toString(),
-      netFixed: netFixedAssets.toString(),
+      cash: cash.toString(),
+      bank: bank.toString(),
+      digital: digital.toString(),
+      receivables: receivables.toString(),
+      inventory: inventory.toString(),
+      fixedCost: fixedCost.toString(),
+      accumDepreciation: accumDep.toString(),
+      netFixed: netFixed.toString(),
       total: totalAssets.toString()
     },
     liabilities: {
-      payables: accountsPayable.toString(),
+      payables: payables.toString(),
+      vatPayable: vatPayable.toString(),
       total: totalLiabilities.toString()
     },
     equity: {
-      capital: startingCapital.toString(),
+      capital: netCapital.toString(),
       retainedEarnings: retainedEarnings.toString(),
       total: totalEquity.toString()
     }
   };
 });
 
-// ============================================================================
-// 4. TRIAL BALANCE
-// ============================================================================
 export const getTrialBalanceData = cache(async (asOf: Date | string) => {
   const db = await getDb();
   const targetDate = new Date(asOf);
 
-  const trialRows: { code: string; name: string; type: string; debit: string; credit: string }[] = [];
+  // 1. Cash in Hand
+  const cashEntries = await db.cashBookEntry.findMany({
+    where: { paymentMethod: "CASH", entryDate: { lte: targetDate } }
+  });
+  let cashBalance = new Decimal(0);
+  for (const entry of cashEntries) {
+    if (entry.type === "RECEIVED") cashBalance = cashBalance.plus(entry.amount);
+    else cashBalance = cashBalance.minus(entry.amount);
+  }
+
+  // 2. Cash in Bank
+  const bankEntries = await db.cashBookEntry.findMany({
+    where: { paymentMethod: "BANK", entryDate: { lte: targetDate } }
+  });
+  let bankBalance = new Decimal(0);
+  for (const entry of bankEntries) {
+    if (entry.type === "RECEIVED") bankBalance = bankBalance.plus(entry.amount);
+    else bankBalance = bankBalance.minus(entry.amount);
+  }
+
+  // 3. Digital QR Wallets
+  const walletEntries = await db.cashBookEntry.findMany({
+    where: { paymentMethod: { in: ["ESEWA", "KHALTI"] }, entryDate: { lte: targetDate } }
+  });
+  let walletBalance = new Decimal(0);
+  for (const entry of walletEntries) {
+    if (entry.type === "RECEIVED") walletBalance = walletBalance.plus(entry.amount);
+    else walletBalance = walletBalance.minus(entry.amount);
+  }
+
+  // 4. Accounts Receivable
+  const customers = await db.customer.findMany({});
+  let customerOpening = new Decimal(0);
+  for (const c of customers) {
+    customerOpening = customerOpening.plus(c.openingBalance || 0);
+  }
+  const invoices = await db.salesInvoice.findMany({
+    where: { status: { not: "CANCELLED" }, invoiceDate: { lte: targetDate } }
+  });
+  let totalInvoiced = new Decimal(0);
+  for (const inv of invoices) {
+    totalInvoiced = totalInvoiced.plus(inv.totalAmount);
+  }
+  const returns = await db.salesReturn.findMany({
+    where: { returnDate: { lte: targetDate } },
+    include: { invoice: true }
+  });
+  let totalReturned = new Decimal(0);
+  for (const ret of returns) {
+    totalReturned = totalReturned.plus(ret.totalAmount || 0);
+  }
+  const payments = await db.payment.findMany({
+    where: { partyType: "CUSTOMER", paymentDate: { lte: targetDate } }
+  });
+  let totalPaid = new Decimal(0);
+  for (const pm of payments) {
+    totalPaid = totalPaid.plus(pm.amount);
+  }
+  const arBalance = customerOpening.plus(totalInvoiced).minus(totalPaid).minus(totalReturned);
+
+  // 5. Inventory and COGS
+  const suppliers = await db.supplier.findMany({});
+  let supplierOpening = new Decimal(0);
+  for (const s of suppliers) {
+    supplierOpening = supplierOpening.plus(s.openingBalance || 0);
+  }
+  const supLedgers = await db.ledgerEntry.findMany({
+    where: { partyType: "SUPPLIER", entryDate: { lte: targetDate } }
+  });
+  let goodsReceiptSubtotal = new Decimal(0);
+  let totalInputVat = new Decimal(0);
+  for (const entry of supLedgers) {
+    if (entry.entryType === "CREDIT") {
+      const amt = new Decimal(entry.amount);
+      const isVatApplied = entry.description ? entry.description.toLowerCase().includes("vat") : false;
+      const sub = isVatApplied ? amt.dividedBy(1.13) : amt;
+      goodsReceiptSubtotal = goodsReceiptSubtotal.plus(sub);
+      if (isVatApplied) {
+        totalInputVat = totalInputVat.plus(amt.minus(sub));
+      }
+    }
+  }
+
+  const cogsTrans = await db.stockTransaction.findMany({
+    where: {
+      createdAt: { lte: targetDate },
+      type: { in: ["SALE_OUT", "PROJECT_ISSUE"] }
+    }
+  });
+  let cogsBalance = new Decimal(0);
+  for (const st of cogsTrans) {
+    const qty = new Decimal(st.quantity).abs();
+    const cost = new Decimal(st.unitCost || 0);
+    cogsBalance = cogsBalance.plus(qty.times(cost));
+  }
+  const retTrans = await db.stockTransaction.findMany({
+    where: { createdAt: { lte: targetDate }, type: "RETURN_IN" }
+  });
+  for (const st of retTrans) {
+    const qty = new Decimal(st.quantity).abs();
+    const cost = new Decimal(st.unitCost || 0);
+    cogsBalance = cogsBalance.minus(qty.times(cost));
+  }
+
+  const inventoryBalance = goodsReceiptSubtotal.minus(cogsBalance);
+
+  // 5b. Fixed Assets and Depreciation Valuation
+  const fixedAssets = await db.fixedAsset.findMany({
+    where: { purchaseDate: { lte: targetDate } }
+  });
+  let fixedAssetsCost = new Decimal(0);
+  for (const fa of fixedAssets) {
+    fixedAssetsCost = fixedAssetsCost.plus(fa.purchasePrice);
+  }
+
+  const depreciationEntries = await db.depreciationEntry.findMany({
+    where: {
+      createdAt: { lte: targetDate }
+    }
+  });
+  let accumDepreciation = new Decimal(0);
+  for (const de of depreciationEntries) {
+    accumDepreciation = accumDepreciation.plus(de.amount);
+  }
+
+  const fixedAssetsNetValue = fixedAssetsCost.minus(accumDepreciation);
+
+  // 6. Direct Project Costs
+  const transportExpenses = await db.expense.findMany({
+    where: {
+      category: { in: ["Transport", "Transport Cost", "Transport Inward"] },
+      expenseDate: { lte: targetDate }
+    }
+  });
+  let transportBalance = new Decimal(0);
+  for (const exp of transportExpenses) {
+    transportBalance = transportBalance.plus(exp.amount);
+  }
+
+  const laborExpenses = await db.expense.findMany({
+    where: {
+      category: "Project Labor",
+      expenseDate: { lte: targetDate }
+    }
+  });
+  let laborBalance = new Decimal(0);
+  for (const exp of laborExpenses) {
+    laborBalance = laborBalance.plus(exp.amount);
+  }
+
+  const directExpenses = await db.expense.findMany({
+    where: {
+      category: "Direct Expenses",
+      expenseDate: { lte: targetDate }
+    }
+  });
+  let directExpenseBalance = new Decimal(0);
+  for (const exp of directExpenses) {
+    directExpenseBalance = directExpenseBalance.plus(exp.amount);
+  }
+
+  // 7. Operating Expenses
+  const allExpenses = await db.expense.findMany({
+    where: { expenseDate: { lte: targetDate } }
+  });
+  const expenseMap = new Map<string, Decimal>();
+  for (const exp of allExpenses) {
+    const cat = exp.category;
+    expenseMap.set(cat, (expenseMap.get(cat) || new Decimal(0)).plus(exp.amount));
+  }
+
+  const getExpenseBalance = (categories: string[]): Decimal => {
+    let sum = new Decimal(0);
+    for (const cat of categories) {
+      sum = sum.plus(expenseMap.get(cat) || 0);
+    }
+    return sum;
+  };
+
+  // 8. Capital & Drawings
+  const cbCapital = await db.cashBookEntry.findMany({
+    where: {
+      entryDate: { lte: targetDate },
+      OR: [
+        { referenceType: null },
+        { referenceType: { notIn: ["INVOICE", "PURCHASE", "EXPENSE", "INCOME", "SALES_RETURN", "PROJECT"] } }
+      ]
+    }
+  });
+  let capitalBalance = new Decimal(0);
+  let drawingsBalance = new Decimal(0);
+  for (const cb of cbCapital) {
+    if (cb.type === "RECEIVED") {
+      capitalBalance = capitalBalance.plus(cb.amount);
+    }
+  }
+
+  // 9. Accounts Payable & VAT
+  let supCredits = new Decimal(0);
+  let supDebits = new Decimal(0);
+  for (const entry of supLedgers) {
+    if (entry.entryType === "CREDIT") supCredits = supCredits.plus(entry.amount);
+    else supDebits = supDebits.plus(entry.amount);
+  }
+  const apNet = supplierOpening.plus(supCredits).minus(supDebits);
+
+  let totalOutputVat = new Decimal(0);
+  for (const inv of invoices) {
+    totalOutputVat = totalOutputVat.plus(inv.vatAmount);
+  }
+  let totalReturnVat = new Decimal(0);
+  for (const ret of returns) {
+    const hasVat = ret.invoice?.vatAmount ? new Decimal(ret.invoice.vatAmount).greaterThan(0) : false;
+    if (hasVat) {
+      const amt = new Decimal(ret.totalAmount);
+      const subtotal = amt.dividedBy(1.13);
+      totalReturnVat = totalReturnVat.plus(amt.minus(subtotal));
+    }
+  }
+  const vatNet = totalOutputVat.minus(totalReturnVat).minus(totalInputVat);
+  const apBalance = apNet.plus(vatNet);
+
+  // 10. Revenue
+  let retailSales = new Decimal(0);
+  let wholesaleSales = new Decimal(0);
+  let projectSales = new Decimal(0);
+  for (const inv of invoices) {
+    const taxableSales = new Decimal(inv.totalAmount).minus(inv.vatAmount);
+    if (inv.invoiceType === "RETAIL") retailSales = retailSales.plus(taxableSales);
+    else if (inv.invoiceType === "WHOLESALE") wholesaleSales = wholesaleSales.plus(taxableSales);
+    else if (inv.invoiceType === "PROJECT") projectSales = projectSales.plus(taxableSales);
+  }
+
+  // 11. Incomes
+  const allIncomes = await db.income.findMany({
+    where: { incomeDate: { lte: targetDate } }
+  });
+  const incomeMap = new Map<string, Decimal>();
+  for (const inc of allIncomes) {
+    const cat = inc.category;
+    incomeMap.set(cat, (incomeMap.get(cat) || new Decimal(0)).plus(inc.amount));
+  }
+  const getIncomeBalance = (categories: string[]): Decimal => {
+    let sum = new Decimal(0);
+    for (const cat of categories) {
+      sum = sum.plus(incomeMap.get(cat) || 0);
+    }
+    return sum;
+  };
+
+  const layout = [
+    { name: "Cash in Hand", balance: cashBalance, naturalDebit: true },
+    { name: "Cash in Bank", balance: bankBalance, naturalDebit: true },
+    { name: "Digital QR Wallets", balance: walletBalance, naturalDebit: true },
+    { name: "Accounts Receivable", balance: arBalance, naturalDebit: true },
+    { name: "Inventory", balance: inventoryBalance, naturalDebit: true },
+    { name: "Fixed Assets", balance: fixedAssetsNetValue, naturalDebit: true },
+    { name: "COGS", balance: cogsBalance, naturalDebit: true },
+    { name: "Project Labor Cost", balance: laborBalance, naturalDebit: true },
+    { name: "Project Transportation", balance: transportBalance, naturalDebit: true },
+    { name: "Project Miscellaneous Cost", balance: directExpenseBalance, naturalDebit: true },
+
+    // Operating Expenses
+    { name: "Depreciation Expense", balance: accumDepreciation, naturalDebit: true },
+    { name: "Salary Expense", balance: getExpenseBalance(["Salary", "Staff Salary"]), naturalDebit: true },
+    { name: "Office Rent Expense", balance: getExpenseBalance(["Office Rent", "Shop Rent"]), naturalDebit: true },
+    { name: "Travelling Expenses", balance: getExpenseBalance(["Travelling Expenses", "Travelling"]), naturalDebit: true },
+    { name: "Miscellaneous Expenses", balance: getExpenseBalance(["Miscellaneous Expenses", "Miscellaneous"]), naturalDebit: true },
+    { name: "Water and Electricity Expense", balance: getExpenseBalance(["Water and Electricity"]), naturalDebit: true },
+    { name: "Registration and Renewal Expense", balance: getExpenseBalance(["Registration and Renewal"]), naturalDebit: true },
+    { name: "Audit Fee Expense", balance: getExpenseBalance(["Audit Fee"]), naturalDebit: true },
+    { name: "Repair and Maintainance Expense", balance: getExpenseBalance(["Repair and Maintainance"]), naturalDebit: true },
+    { name: "Printing and Stationery Expense", balance: getExpenseBalance(["Printing and Stationery"]), naturalDebit: true },
+    { name: "Bank Charges", balance: getExpenseBalance(["Bank Charges"]), naturalDebit: true },
+    { name: "Interest Paid Expense", balance: getExpenseBalance(["Interest Paid"]), naturalDebit: true },
+
+    { name: "Accounts Payable", balance: apBalance, naturalDebit: false },
+    { name: "Capital", balance: capitalBalance, naturalDebit: false },
+    { name: "Retail Sales", balance: retailSales, naturalDebit: false },
+    { name: "Wholesale Sales", balance: wholesaleSales, naturalDebit: false },
+    { name: "Project Revenue", balance: projectSales, naturalDebit: false },
+
+    // Incomes
+    { name: "Commission Income", balance: getIncomeBalance(["Commission"]), naturalDebit: false },
+    { name: "Interest Income", balance: getIncomeBalance(["Interest Received"]), naturalDebit: false },
+    { name: "Rent Income", balance: getIncomeBalance(["Rent Received"]), naturalDebit: false },
+    { name: "Miscellaneous Income", balance: getIncomeBalance(["Miscellaneous Incomes"]), naturalDebit: false },
+  ];
+
+  const trialRows: { name: string; debit: string; credit: string }[] = [];
   let totalDebit = new Decimal(0);
   let totalCredit = new Decimal(0);
 
-  // Helper to add row
-  const addRow = (code: string, name: string, type: string, balance: Decimal) => {
-    if (balance.greaterThan(0)) {
-      totalDebit = totalDebit.plus(balance);
-      trialRows.push({
-        code,
-        name,
-        type,
-        debit: balance.toString(),
-        credit: "0",
-      });
-    } else if (balance.lessThan(0)) {
-      totalCredit = totalCredit.plus(balance.abs());
-      trialRows.push({
-        code,
-        name,
-        type,
-        debit: "0",
-        credit: balance.abs().toString(),
-      });
+  for (const item of layout) {
+    if (item.balance.isZero()) continue;
+
+    if (item.naturalDebit) {
+      if (item.balance.greaterThan(0)) {
+        totalDebit = totalDebit.plus(item.balance);
+        trialRows.push({
+          name: item.name,
+          debit: item.balance.toString(),
+          credit: "0"
+        });
+      } else {
+        totalCredit = totalCredit.plus(item.balance.abs());
+        trialRows.push({
+          name: item.name,
+          debit: "0",
+          credit: item.balance.abs().toString()
+        });
+      }
+    } else {
+      if (item.balance.greaterThan(0)) {
+        totalCredit = totalCredit.plus(item.balance);
+        trialRows.push({
+          name: item.name,
+          debit: "0",
+          credit: item.balance.toString()
+        });
+      } else {
+        totalDebit = totalDebit.plus(item.balance.abs());
+        trialRows.push({
+          name: item.name,
+          debit: item.balance.abs().toString(),
+          credit: "0"
+        });
+      }
     }
-  };
-
-  // 1. Cash-in-hand (Safe Vault)
-  const cashEntries = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate }, paymentMethod: "CASH" },
-    select: { amount: true, type: true }
-  });
-  let cashBalance = new Decimal(0);
-  for (const ce of cashEntries) {
-    cashBalance = cashBalance.plus(new Decimal(ce.amount).times(ce.type === "RECEIVED" ? 1 : -1));
   }
-  addRow("GL-1001", "Cash-in-hand (Safe Vault)", "CASH", cashBalance);
-
-  // 2. Commercial Bank Accounts
-  const bankEntries = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate }, paymentMethod: { in: ["BANK", "CHEQUE"] } },
-    select: { amount: true, type: true }
-  });
-  let bankBalance = new Decimal(0);
-  for (const be of bankEntries) {
-    bankBalance = bankBalance.plus(new Decimal(be.amount).times(be.type === "RECEIVED" ? 1 : -1));
-  }
-  addRow("GL-1002", "Commercial Bank Accounts", "BANK", bankBalance);
-
-  // 3. Digital QR Wallets (eSewa/Khalti)
-  const digitalEntries = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate }, paymentMethod: { in: ["ESEWA", "KHALTI"] } },
-    select: { amount: true, type: true }
-  });
-  let digitalBalance = new Decimal(0);
-  for (const de of digitalEntries) {
-    digitalBalance = digitalBalance.plus(new Decimal(de.amount).times(de.type === "RECEIVED" ? 1 : -1));
-  }
-  addRow("GL-1003", "Digital QR Wallets (eSewa/Khalti)", "DIGITAL", digitalBalance);
-
-  // 4. Accounts Receivable (Customer Ledger Balances)
-  const customers = await db.customer.findMany({ select: { id: true, name: true, code: true, openingBalance: true } });
-  for (const c of customers) {
-    const entries = await db.ledgerEntry.findMany({
-      where: { partyType: "CUSTOMER", partyId: c.id, entryDate: { lte: targetDate } },
-      select: { amount: true, entryType: true }
-    });
-    let balance = new Decimal(c.openingBalance);
-    for (const e of entries) {
-      balance = balance.plus(new Decimal(e.amount).times(e.entryType === "DEBIT" ? 1 : -1));
-    }
-    addRow(c.code, `${c.name} (Customer Receivable)`, "CUSTOMER", balance);
-  }
-
-  // 5. Accounts Payable (Supplier Ledger Balances)
-  const suppliers = await db.supplier.findMany({ select: { id: true, name: true, code: true, openingBalance: true } });
-  for (const s of suppliers) {
-    const entries = await db.ledgerEntry.findMany({
-      where: { partyType: "SUPPLIER", partyId: s.id, entryDate: { lte: targetDate } },
-      select: { amount: true, entryType: true }
-    });
-    // Supplier balance is credit-normal: CREDIT increases it, DEBIT decreases it.
-    let balance = new Decimal(s.openingBalance);
-    for (const e of entries) {
-      balance = balance.plus(new Decimal(e.amount).times(e.entryType === "CREDIT" ? 1 : -1));
-    }
-    addRow(s.code, `${s.name} (Supplier Payable)`, "SUPPLIER", balance.negated()); // negate so credit balance is shown under Credit column
-  }
-
-  // 6. Inventory Stock (GL Asset)
-  const inventoryVal = await getStockValuation(targetDate);
-  addRow("GL-1200", "Inventory Asset", "STOCK", inventoryVal);
-
-  // 7. Cost of Goods Sold (COGS Expense)
-  const soldTransactions = await db.stockTransaction.findMany({
-    where: { createdAt: { lte: targetDate }, type: { in: ["SALE_OUT", "PROJECT_ISSUE"] } },
-    select: { productId: true, quantity: true, unitCost: true }
-  });
-  let cogsVal = new Decimal(0);
-  for (const st of soldTransactions) {
-    const qty = new Decimal(st.quantity).abs();
-    const variant = await db.productVariant.findFirst({
-      where: { productId: st.productId, isActive: true },
-      orderBy: { effectiveDate: "desc" },
-      select: { purchasePrice: true }
-    });
-    const cost = variant ? new Decimal(variant.purchasePrice) : new Decimal(st.unitCost);
-    cogsVal = cogsVal.plus(qty.times(cost));
-  }
-  addRow("GL-5001", "Cost of Goods Sold (COGS)", "EXPENSE", cogsVal);
-
-  // 8. Sales Revenue (Income GL)
-  const invoices = await db.salesInvoice.findMany({
-    where: { invoiceDate: { lte: targetDate }, status: { not: "CANCELLED" } },
-    select: { subtotal: true, discountAmount: true }
-  });
-  let salesVal = new Decimal(0);
-  for (const inv of invoices) {
-    salesVal = salesVal.plus(new Decimal(inv.subtotal).minus(inv.discountAmount));
-  }
-  addRow("GL-4001", "Sales Revenue", "REVENUE", salesVal.negated()); // negate so credit balance is shown under Credit column
-
-  // 9. Operating Expenses (Expense GL)
-  const expEntries = await db.cashBookEntry.findMany({
-    where: { entryDate: { lte: targetDate }, type: "PAID", partyId: null },
-    select: { amount: true }
-  });
-  let expenseVal = new Decimal(0);
-  for (const exp of expEntries) {
-    expenseVal = expenseVal.plus(exp.amount);
-  }
-  addRow("GL-6001", "Operating Expenses", "EXPENSE", expenseVal);
-
-  // 10. Fixed Assets Cost
-  const assets = await db.fixedAsset.findMany({
-    where: { purchaseDate: { lte: targetDate } },
-    select: { purchasePrice: true }
-  });
-  let faCost = new Decimal(0);
-  for (const a of assets) {
-    faCost = faCost.plus(a.purchasePrice);
-  }
-  addRow("GL-1300", "Fixed Assets Cost", "ASSET", faCost);
-
-  // 11. Accumulated Depreciation (Contra Asset)
-  const depEntries = await db.depreciationEntry.aggregate({
-    where: { createdAt: { lte: targetDate } },
-    _sum: { amount: true }
-  });
-  const accumDep = new Decimal(depEntries._sum.amount || 0);
-  addRow("GL-1301", "Accumulated Depreciation", "ASSET", accumDep.negated());
-
-  // 12. Owner Starting Capital
-  const capitalEntries = await db.cashBookEntry.findMany({
-    where: {
-      entryDate: { lte: targetDate },
-      type: "RECEIVED",
-      OR: [
-        { description: { contains: "capital", mode: "insensitive" } },
-        { description: { contains: "equity", mode: "insensitive" } },
-        { description: { contains: "contribution", mode: "insensitive" } },
-        { referenceType: "FINANCING" }
-      ]
-    },
-    select: { amount: true }
-  });
-  let startingCapital = new Decimal(0);
-  for (const ce of capitalEntries) {
-    startingCapital = startingCapital.plus(ce.amount);
-  }
-  addRow("GL-3001", "Owner Starting Capital", "EQUITY", startingCapital.negated());
 
   return {
     rows: trialRows,
@@ -574,6 +764,7 @@ export const getTrialBalanceData = cache(async (asOf: Date | string) => {
     }
   };
 });
+
 
 // ============================================================================
 // 5. SALES SUMMARY (Chronological Daily Sales Charting)

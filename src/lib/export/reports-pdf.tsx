@@ -90,9 +90,7 @@ const styles = StyleSheet.create({
   colBS3: { width: "35%", paddingHorizontal: 4 },
   colBS4: { width: "15%", textAlign: "right", paddingHorizontal: 4 },
 
-  colTBCode: { width: "15%", paddingHorizontal: 4 },
-  colTBName: { width: "40%", paddingHorizontal: 4 },
-  colTBType: { width: "15%", paddingHorizontal: 4 },
+  colTBParticulars: { width: "70%", paddingHorizontal: 4 },
   colTBDebit: { width: "15%", textAlign: "right", paddingHorizontal: 4 },
   colTBCredit: { width: "15%", textAlign: "right", paddingHorizontal: 4 },
 
@@ -375,27 +373,21 @@ export function TrialBalancePDF({ data }: { data: any }) {
 
       <View style={styles.table}>
         <View style={styles.tableHeader}>
-          <Text style={styles.colTBCode}>Code</Text>
-          <Text style={styles.colTBName}>Account Name Particulars</Text>
-          <Text style={styles.colTBType}>Account Type</Text>
+          <Text style={styles.colTBParticulars}>Particulars</Text>
           <Text style={styles.colTBDebit}>Debit (Dr) NPR</Text>
           <Text style={styles.colTBCredit}>Credit (Cr) NPR</Text>
         </View>
 
         {data.rows.map((r: any, idx: number) => (
           <View key={idx} style={idx % 2 === 0 ? styles.tableRow : styles.tableRowAlternate}>
-            <Text style={styles.colTBCode}>{r.code}</Text>
-            <Text style={styles.colTBName}>{r.name}</Text>
-            <Text style={styles.colTBType}>{r.type}</Text>
+            <Text style={styles.colTBParticulars}>{r.name}</Text>
             <Text style={styles.colTBDebit}>{r.debit !== "0" ? formatMoney(r.debit) : "-"}</Text>
             <Text style={styles.colTBCredit}>{r.credit !== "0" ? formatMoney(r.credit) : "-"}</Text>
           </View>
         ))}
 
         <View style={styles.tableTotalRow}>
-          <Text style={styles.colTBCode}>-</Text>
-          <Text style={styles.colTBName}>TOTAL LEDGER SUM BALANCES</Text>
-          <Text style={styles.colTBType}>-</Text>
+          <Text style={styles.colTBParticulars}>TOTAL LEDGER SUM BALANCES</Text>
           <Text style={styles.colTBDebit}>{formatMoney(data.totals.debit)}</Text>
           <Text style={styles.colTBCredit}>{formatMoney(data.totals.credit)}</Text>
         </View>

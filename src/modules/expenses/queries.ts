@@ -60,7 +60,7 @@ export async function getExpenses(opts: GetExpensesOptions = {}) {
     let category = e.category;
     if (category === "Staff Salary") category = "Salary";
     else if (category === "Shop Rent") category = "Office Rent";
-    else if (category === "Transport Cost") category = "Transport Inward";
+    else if (category === "Transport Cost" || category === "Transport Inward") category = "Transport";
     else if (category === "Miscellaneous") category = "Miscellaneous Expenses";
     return { ...e, category };
   });
@@ -75,12 +75,7 @@ export async function getExpenses(opts: GetExpensesOptions = {}) {
 export async function getExpenseStats() {
   const db = await getDb();
 
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
-
-  const expenses = await db.expense.findMany({
-    where: { expenseDate: { gte: monthStart } },
-  });
+  const expenses = await db.expense.findMany({});
 
   const totalThisMonth = expenses.reduce((sum, e) => sum.plus(e.amount), new Decimal(0));
 
@@ -88,7 +83,7 @@ export async function getExpenseStats() {
     let category = e.category;
     if (category === "Staff Salary") category = "Salary";
     else if (category === "Shop Rent") category = "Office Rent";
-    else if (category === "Transport Cost") category = "Transport Inward";
+    else if (category === "Transport Cost" || category === "Transport Inward") category = "Transport";
     else if (category === "Miscellaneous") category = "Miscellaneous Expenses";
     return { ...e, category };
   });
@@ -105,7 +100,7 @@ export async function getExpenseStats() {
     "Bank Charges",
     "Interest Paid",
     "Miscellaneous Expenses",
-    "Transport Inward",
+    "Transport",
     "Depreciation"
   ];
   const breakdown = categories.map((cat) => {

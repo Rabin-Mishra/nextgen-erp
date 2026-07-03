@@ -23,6 +23,7 @@ import {
   type UpdateCustomerInput,
 } from "./types";
 import { getSystemSettings } from "@/lib/settings-store";
+
 import { getInvoiceById, getCustomerLedger, getSalesInvoices } from "./queries";
 
 function toDate(value: string | Date) {
@@ -304,9 +305,10 @@ export async function createInvoice(data: CreateInvoiceInput, passedUserId?: str
       });
     }
 
+    let paymentRec: any = null;
     if (initialPayment.greaterThan(0)) {
       const initialPaymentMethod = toPaymentMode(parsed.initialPaymentMethod ?? parsed.paymentMethod ?? "CASH");
-      await tx.payment.create({
+      paymentRec = await tx.payment.create({
         data: {
           referenceType: "INVOICE",
           referenceId: invoice.id,
@@ -375,6 +377,8 @@ export async function createInvoice(data: CreateInvoiceInput, passedUserId?: str
       },
     });
 
+
+
     return invoice;
   }, {
     maxWait: 15000,
@@ -418,7 +422,7 @@ export async function recordSalePayment(data: RecordSalePaymentInput, userId?: s
     const paymentMethod = toPaymentMode(parsed.paymentMethod);
     const paymentDate = toDate(parsed.paymentDate);
 
-    await tx.payment.create({
+    const payment = await tx.payment.create({
       data: {
         referenceType: "INVOICE",
         referenceId: invoice.id,
@@ -478,12 +482,14 @@ export async function recordSalePayment(data: RecordSalePaymentInput, userId?: s
     await tx.auditLog.create({
       data: {
         userId: createdBy,
-        action: "RECORD_PAYMENT",
+        action: "PAYMENT",
         module: "SALES",
         recordId: invoice.id,
-        newValues: { paidAmount: newPaidAmount.toString(), paymentMethod },
+        newValues: { amount: paymentAmount.toString(), method: paymentMethod },
       },
     });
+
+
 
     return updated;
   });
@@ -692,6 +698,8 @@ export async function createSalesReturn(data: CreateReturnInput, userId?: string
       },
     });
 
+
+
     return updated;
   });
 
@@ -749,6 +757,8 @@ export async function cancelInvoice(id: string, userId?: string) {
     await tx.auditLog.create({
       data: { userId: createdBy, action: "CANCEL", module: "SALES", recordId: id, newValues: { status: "CANCELLED" } },
     });
+
+
 
     return updated;
   });

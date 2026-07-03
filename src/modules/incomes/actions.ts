@@ -8,6 +8,7 @@ import { getCurrentUser } from "@/auth/session";
 import { createIncomeSchema, type CreateIncomeInput } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
 
+
 async function resolveActiveUserId(db: any, userId?: string): Promise<string> {
   const resolved = userId || (await getCurrentUser())?.id;
   if (!resolved) {
@@ -85,6 +86,8 @@ export async function createIncome(data: CreateIncomeInput, userId: string) {
         newValues: { incomeCode, category: parsed.category, amount: amount.toString() },
       },
     });
+
+
 
     return income;
   });
@@ -178,6 +181,8 @@ export async function updateIncome(id: string, data: CreateIncomeInput, userId: 
         newValues: { category: parsed.category, amount: amount.toString() },
       },
     });
+
+
 
     return updated;
   });

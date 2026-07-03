@@ -216,7 +216,7 @@ export async function getSalesStats(dateRange: SalesDateRange = {}) {
     if (dateRange.dateTo) returnWhere.createdAt.lte = dateRange.dateTo;
   }
 
-  const [todayInvoices, monthInvoices, lastMonthInvoices, outstandingInvoices, returns] = await Promise.all([
+  const [todayInvoices, monthInvoices, lastMonthInvoices, outstandingInvoices, returns, allInvoices] = await Promise.all([
     db.salesInvoice.findMany({
       where: { invoiceDate: { gte: todayStart, lte: todayEnd }, status: { not: "CANCELLED" } },
     }),
@@ -230,6 +230,10 @@ export async function getSalesStats(dateRange: SalesDateRange = {}) {
       where: { status: { in: ["SENT", "PARTIAL", "OVERDUE"] }, balanceAmount: { gt: 0 } },
     }),
     db.stockTransaction.findMany({ where: returnWhere }),
+    db.salesInvoice.findMany({
+      where: { status: { not: "CANCELLED" } },
+      select: { totalAmount: true }
+    }),
   ]);
 
   const todaySales = todayInvoices.reduce((sum, invoice) => sum.plus(invoice.totalAmount), new Decimal(0));
@@ -237,6 +241,7 @@ export async function getSalesStats(dateRange: SalesDateRange = {}) {
   const lastMonthRevenue = lastMonthInvoices.reduce((sum, invoice) => sum.plus(invoice.totalAmount), new Decimal(0));
   const outstanding = outstandingInvoices.reduce((sum, invoice) => sum.plus(invoice.balanceAmount), new Decimal(0));
   const returnsValue = returns.reduce((sum, entry) => sum.plus(toDecimal(entry.unitCost).times(entry.quantity)), new Decimal(0));
+  const totalSalesVal = allInvoices.reduce((sum, invoice) => sum.plus(invoice.totalAmount), new Decimal(0));
   const growth = lastMonthRevenue.equals(0) ? new Decimal(0) : monthlyRevenue.minus(lastMonthRevenue).div(lastMonthRevenue).times(100);
 
   return serializeForClient(
@@ -246,6 +251,7 @@ export async function getSalesStats(dateRange: SalesDateRange = {}) {
       monthlyGrowthPercent: growth.toFixed(1),
       outstanding: outstanding.toString(),
       returns: returnsValue.toString(),
+      totalSales: totalSalesVal.toString(),
     })
   );
 }
@@ -364,18 +370,17 @@ export async function getOutstandingDues(opts: GetOutstandingDuesOptions = {}) {
   });
 }
 
-export async function getRevenueByChannel(month: number, year: number) {
+export async function getRevenueByChannel(month?: number, year?: number) {
   const db = await getDb();
-  const start = new Date(year, month - 1, 1);
-  const end = new Date(year, month, 0, 23, 59, 59, 999);
 
   const invoices = await db.salesInvoice.findMany({
-    where: { invoiceDate: { gte: start, lte: end }, status: { not: "CANCELLED" } },
+    where: { status: { not: "CANCELLED" } },
   });
 
   const totals = invoices.reduce(
     (acc, invoice) => {
-      acc[invoice.invoiceType] = acc[invoice.invoiceType].plus(invoice.totalAmount);
+      const taxableAmount = new Decimal(invoice.totalAmount).minus(new Decimal(invoice.vatAmount));
+      acc[invoice.invoiceType] = acc[invoice.invoiceType].plus(taxableAmount);
       return acc;
     },
     { RETAIL: new Decimal(0), WHOLESALE: new Decimal(0), PROJECT: new Decimal(0) } as Record<InvoiceType, Decimal>

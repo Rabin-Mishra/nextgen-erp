@@ -172,6 +172,8 @@ export const purchaseStatsSchema = z.object({
   thisMonthTotal: z.string(),
   pendingPayments: z.string(),
   activeVendors: z.number().int(),
+  totalPurchase: z.string(),
+  purchaseReturn: z.string(),
 });
 
 export type PurchaseStatsSchema = z.infer<typeof purchaseStatsSchema>;

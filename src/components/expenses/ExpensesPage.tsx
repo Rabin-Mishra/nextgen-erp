@@ -361,7 +361,7 @@ export function ExpensesPage({
     switch (cat) {
       case "Office Rent": return "text-blue-700 bg-blue-50 border-blue-200";
       case "Travelling Expenses":
-      case "Transport Inward":
+      case "Transport":
         return "text-amber-700 bg-amber-50 border-amber-200";
       case "Salary": return "text-emerald-700 bg-emerald-50 border-emerald-200";
       default: return "text-purple-700 bg-purple-50 border-purple-200";
@@ -372,7 +372,7 @@ export function ExpensesPage({
     switch (cat) {
       case "Office Rent": return "text-blue-500 bg-blue-50 border-blue-200";
       case "Travelling Expenses":
-      case "Transport Inward":
+      case "Transport":
         return "text-amber-500 bg-amber-50 border-amber-200";
       case "Salary": return "text-emerald-500 bg-emerald-50 border-emerald-200";
       default: return "text-purple-500 bg-purple-50 border-purple-200";
@@ -727,7 +727,7 @@ export function ExpensesPage({
                   <option value="Bank Charges">Bank Charges</option>
                   <option value="Interest Paid">Interest Paid</option>
                   <option value="Miscellaneous Expenses">Miscellaneous Expenses</option>
-                  <option value="Transport Inward">Transport Inward</option>
+                  <option value="Transport">Transport</option>
                   <option value="Depreciation">Depreciation</option>
                 </select>
               </div>

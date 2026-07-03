@@ -202,6 +202,7 @@ export const salesStatsSchema = z.object({
   monthlyGrowthPercent: z.string(),
   outstanding: z.string(),
   returns: z.string(),
+  totalSales: z.string(),
 });
 
 export type SalesStatsSchema = z.infer<typeof salesStatsSchema>;

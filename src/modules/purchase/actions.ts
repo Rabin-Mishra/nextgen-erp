@@ -23,6 +23,7 @@ import {
 } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
 import { getSystemSettings } from "@/lib/settings-store";
+
 import { getPOById, getSuppliers, getActiveProducts, getVendorLedger, getSupplierById } from "./queries";
 
 function toDate(value: string | Date) {
@@ -418,9 +419,10 @@ export async function receiveGoods(data: ReceiveGoodsInput, userId: string) {
     const newTax = parsed.applyVat ? newSubtotal.times(0.13) : new Decimal(0);
     const newTotal = newSubtotal.plus(newTax);
 
+    let ledgerEntry: any = null;
     if (totalAmountVal.greaterThan(0)) {
       const previousBalance = await getLatestSupplierBalance(tx, po.supplierId);
-      await tx.ledgerEntry.create({
+      ledgerEntry = await tx.ledgerEntry.create({
         data: {
           entryDate: new Date(),
           partyType: "SUPPLIER",
@@ -473,6 +475,9 @@ export async function receiveGoods(data: ReceiveGoodsInput, userId: string) {
         newValues: { status: newStatus, receivedValue: receivedValue.toString() },
       },
     });
+
+
+
     return updatedPO;
   });
 
@@ -499,7 +504,7 @@ export async function recordPurchasePayment(data: RecordPurchasePaymentInput, us
     const paymentMethod = normalizePaymentMode(parsed.paymentMethod);
     const paymentDate = toDate(parsed.paymentDate);
 
-    await tx.payment.create({
+    const payment = await tx.payment.create({
       data: {
         referenceType: "PURCHASE",
         referenceId: po.id,
@@ -559,6 +564,8 @@ export async function recordPurchasePayment(data: RecordPurchasePaymentInput, us
         newValues: { paidAmount: updatedPO.paidAmount.toString(), paymentMethod },
       },
     });
+
+
 
     return updatedPO;
   });

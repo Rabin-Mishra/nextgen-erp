@@ -8,6 +8,7 @@ import { getCurrentUser } from "@/auth/session";
 import { createExpenseSchema, type CreateExpenseInput } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
 
+
 async function resolveActiveUserId(db: any, userId?: string): Promise<string> {
   const resolved = userId || (await getCurrentUser())?.id;
   if (!resolved) {
@@ -85,6 +86,8 @@ export async function createExpense(data: CreateExpenseInput, userId: string) {
         newValues: { expenseCode, category: parsed.category, amount: amount.toString() },
       },
     });
+
+
 
     return expense;
   });
@@ -178,6 +181,8 @@ export async function updateExpense(id: string, data: CreateExpenseInput, userId
         newValues: { category: parsed.category, amount: amount.toString() },
       },
     });
+
+
 
     return updated;
   });

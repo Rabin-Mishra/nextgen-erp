@@ -106,25 +106,23 @@ export function exportBalanceSheetExcel(data: any): Blob {
 export function exportTrialBalanceExcel(data: any): Blob {
   const rows = getHeaderRows("Trial Balance", `As of Date: ${data.asOf || "Present"}`);
   
-  rows.push(["Account Code", "Account Name", "Account Type", "Debit (Dr) NPR", "Credit (Cr) NPR"]);
+  rows.push(["Particulars", "Debit (Dr) NPR", "Credit (Cr) NPR"]);
   
   for (const r of data.rows) {
     rows.push([
-      r.code,
       r.name,
-      r.type,
       r.debit !== "0" ? Number(r.debit) : "",
       r.credit !== "0" ? Number(r.credit) : ""
     ]);
   }
   
   rows.push([]);
-  rows.push(["-", "TOTAL SUM BALANCES", "-", Number(data.totals.debit), Number(data.totals.credit)]);
+  rows.push(["TOTAL SUM BALANCES", Number(data.totals.debit), Number(data.totals.credit)]);
 
   const ws = XLSX.utils.aoa_to_sheet(rows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, "Trial Balance");
-  ws["!cols"] = [{ wch: 15 }, { wch: 35 }, { wch: 15 }, { wch: 18 }, { wch: 18 }];
+  ws["!cols"] = [{ wch: 45 }, { wch: 18 }, { wch: 18 }];
   
   return createBlobFromWorkbook(wb);
 }

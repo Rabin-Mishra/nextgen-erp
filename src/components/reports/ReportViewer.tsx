@@ -453,24 +453,21 @@ export function ReportViewer({ reportKey, onBack }: ReportViewerProps) {
               </div>
               <CardContent className="p-8">
                 <div className="border border-zinc-100 dark:border-zinc-800 rounded-2xl overflow-hidden text-sm font-semibold">
-                  <div className="grid grid-cols-5 bg-zinc-50 dark:bg-zinc-900 border-b border-zinc-100 dark:border-zinc-800 px-6 py-4 text-xs font-bold uppercase tracking-wider text-zinc-400">
-                    <span>Account Code</span>
-                    <span className="col-span-2">Account Name Particulars</span>
+                  <div className="grid grid-cols-5 bg-gradient-to-r from-zinc-100 via-indigo-50/30 to-zinc-100 dark:from-zinc-900 dark:via-indigo-950/20 dark:to-zinc-900 border-b border-indigo-100 dark:border-indigo-900/30 px-6 py-4 text-xs font-bold uppercase tracking-wider text-indigo-950 dark:text-indigo-300">
+                    <span className="col-span-3">Particulars</span>
                     <span className="text-right">Debit Balance (Dr) (NPR)</span>
                     <span className="text-right">Credit Balance (Cr) (NPR)</span>
                   </div>
                   <div className="divide-y divide-zinc-100 dark:divide-zinc-800/60">
                     {reportData.rows.map((r: any, idx: number) => (
                       <div key={idx} className="grid grid-cols-5 px-6 py-3.5 items-center">
-                        <span className="text-xs font-bold text-zinc-400">{r.code}</span>
-                        <span className="col-span-2 text-zinc-800 dark:text-zinc-200">{r.name} <span className="text-[10px] text-zinc-400">({r.type})</span></span>
+                        <span className="col-span-3 text-zinc-800 dark:text-zinc-200">{r.name}</span>
                         <span className="text-right text-zinc-800 dark:text-zinc-200">{r.debit !== "0" ? <NPRAmount amount={Number(r.debit)} showCurrency={false} /> : "-"}</span>
                         <span className="text-right text-zinc-800 dark:text-zinc-200">{r.credit !== "0" ? <NPRAmount amount={Number(r.credit)} showCurrency={false} /> : "-"}</span>
                       </div>
                     ))}
-                    <div className="grid grid-cols-5 px-6 py-5 items-center bg-zinc-50/50 dark:bg-zinc-900/30 font-extrabold border-t border-zinc-300 dark:border-zinc-600 text-zinc-800 dark:text-zinc-200 uppercase tracking-wider text-xs">
-                      <span>-</span>
-                      <span className="col-span-2">TOTAL COMPREHENSIVE BALANCES</span>
+                    <div className="grid grid-cols-5 px-6 py-5 items-center bg-gradient-to-r from-indigo-900 via-purple-900 to-indigo-900 text-zinc-100 border-t-2 border-indigo-500 font-extrabold uppercase tracking-wider text-xs shadow-md shadow-indigo-950/20">
+                      <span className="col-span-3">TOTAL COMPREHENSIVE BALANCES</span>
                       <span className="text-right"><NPRAmount amount={Number(reportData.totals.debit)} showCurrency={false} /></span>
                       <span className="text-right"><NPRAmount amount={Number(reportData.totals.credit)} showCurrency={false} /></span>
                     </div>

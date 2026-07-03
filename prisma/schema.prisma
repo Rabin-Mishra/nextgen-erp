@@ -835,7 +835,7 @@ model PasswordResetToken {
 model Expense {
   id           String      @id @default(cuid())
   expenseCode  String      @unique @map("expense_code")
-  category     String      // Salary, Office Rent, Travelling Expenses, Miscellaneous Expenses, Water and Electricity, Registration and Renewal, Audit Fee, Repair and Maintainance, Printing and Stationery, Bank Charges, Interest Paid, Transport Inward
+  category     String      // Salary, Office Rent, Travelling Expenses, Miscellaneous Expenses, Water and Electricity, Registration and Renewal, Audit Fee, Repair and Maintainance, Printing and Stationery, Bank Charges, Interest Paid, Transport
   amount       Decimal     @db.Decimal(14, 2)
   expenseDate  DateTime    @map("expense_date")
   paymentMethod PaymentMode @map("payment_method")

@@ -95,7 +95,7 @@ export function AddExpenseModal({ userId }: AddExpenseModalProps) {
               <option value="Bank Charges">Bank Charges</option>
               <option value="Interest Paid">Interest Paid</option>
               <option value="Miscellaneous Expenses">Miscellaneous Expenses</option>
-              <option value="Transport Inward">Transport Inward</option>
+              <option value="Transport">Transport</option>
               <option value="Depreciation">Depreciation</option>
             </select>
           </div>

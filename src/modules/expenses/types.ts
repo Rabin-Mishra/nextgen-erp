@@ -12,7 +12,7 @@ export const expenseCategorySchema = z.enum([
   "Bank Charges",
   "Interest Paid",
   "Miscellaneous Expenses",
-  "Transport Inward",
+  "Transport",
   "Depreciation",
   "Shop Rent",
   "Transport Cost",

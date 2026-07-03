@@ -1,4 +1,4 @@
-import React from "react";
+import React, { Suspense } from "react";
 import { getCurrentUser } from "@/auth/session";
 import { hasPermission } from "@/auth/permissions";
 import { Role } from "@/lib/constants";
@@ -13,5 +13,9 @@ export default async function Page() {
   if (!hasPermission(user.role as Role, "reports", "view")) {
     redirect("/dashboard");
   }
-  return <ReportsClient />;
+  return (
+    <Suspense fallback={<div className="p-8 text-center text-xs text-zinc-400">Loading reports module...</div>}>
+      <ReportsClient />
+    </Suspense>
+  );
 }

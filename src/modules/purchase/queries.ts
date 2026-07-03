@@ -163,7 +163,7 @@ export async function getPurchaseStats() {
   const now = new Date();
   const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  const [thisMonthOrders, payableOrders, activeVendors] = await Promise.all([
+  const [thisMonthOrders, payableOrders, activeVendors, allOrders, allReturns] = await Promise.all([
     db.purchaseOrder.findMany({
       where: {
         orderDate: { gte: monthStart, lte: now },
@@ -176,9 +176,18 @@ export async function getPurchaseStats() {
       },
     }),
     db.supplier.count({ where: { isActive: true } }),
+    db.purchaseOrder.findMany({
+      where: { status: { not: "CANCELLED" } },
+      select: { totalAmount: true }
+    }),
+    db.purchaseReturn.findMany({
+      select: { totalAmount: true }
+    }),
   ]);
 
   const thisMonthTotal = thisMonthOrders.reduce((sum, po) => sum.plus(po.totalAmount), new Decimal(0));
+  const totalPurchase = allOrders.reduce((sum, po) => sum.plus(po.totalAmount), new Decimal(0));
+  const purchaseReturn = allReturns.reduce((sum, pr) => sum.plus(pr.totalAmount), new Decimal(0));
   
   const poIds = payableOrders.map(po => po.id);
   const ledgerCredits = poIds.length
@@ -212,6 +221,8 @@ export async function getPurchaseStats() {
       thisMonthTotal: thisMonthTotal.toString(),
       pendingPayments: pendingPayments.toString(),
       activeVendors,
+      totalPurchase: totalPurchase.toString(),
+      purchaseReturn: purchaseReturn.toString(),
     })
   );
 }

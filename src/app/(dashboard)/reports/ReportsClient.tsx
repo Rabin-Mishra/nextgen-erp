@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useState } from "react";
+import React from "react";
+import { useRouter, useSearchParams, usePathname } from "next/navigation";
 import { PageHeader } from "../../../components/layout/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "../../../components/ui/card";
 import { ReportViewer } from "../../../components/reports/ReportViewer";
@@ -19,7 +20,19 @@ import {
 } from "lucide-react";
 
 export function ReportsClient() {
-  const [selectedReport, setSelectedReport] = useState<string | null>(null);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const pathname = usePathname();
+  
+  const selectedReport = searchParams.get("type") || null;
+
+  const setSelectedReport = (key: string | null) => {
+    if (key) {
+      router.push(`${pathname}?type=${key}`);
+    } else {
+      router.push(pathname);
+    }
+  };
 
   const reportGroups = [
     {
