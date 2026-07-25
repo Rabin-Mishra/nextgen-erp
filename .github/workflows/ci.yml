@@ -48,6 +48,11 @@ jobs:
         env:
           DATABASE_URL: postgresql://nextgen_user:NextGen@2026@localhost:5432/nextgen_erp_test
 
+      - name: Run Unit Tests
+        run: npm run test
+        env:
+          DATABASE_URL: postgresql://nextgen_user:NextGen@2026@localhost:5432/nextgen_erp_test
+
       - name: TypeScript check
         run: npx tsc --noEmit
 
@@ -64,4 +69,4 @@ jobs:
           NEXT_PUBLIC_ADDRESS: Jhapa Nepal
 
       - name: Build success notification
-        run: echo "✅ Build passed successfully"
+        run: echo "✅ CI Build & Tests passed successfully"

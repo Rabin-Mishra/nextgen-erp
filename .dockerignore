@@ -5,9 +5,17 @@ node_modules
 .env.local
 .env.*.local
 npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
 README.md
 .DS_Store
 *.sql
 *.sql.gz
 coverage
 .nyc_output
+artifacts
+terraform
+ansible
+docker
+tsconfig.tsbuildinfo
+.vscode
