@@ -1,0 +1,73 @@
+version: '3.8'
+
+services:
+  app:
+    image: ${DOCKER_REGISTRY_IMAGE:-ghcr.io/nischaltimsina/nextgen-erp}:${IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: nextgen_erp_app
+    restart: always
+    ports:
+      - "127.0.0.1:3010:3000"
+    environment:
+      - NODE_ENV=production
+      - DATABASE_URL=${DATABASE_URL}
+      - NEXTAUTH_SECRET=${NEXTAUTH_SECRET}
+      - NEXTAUTH_URL=${NEXTAUTH_URL}
+      - RESEND_API_KEY=${RESEND_API_KEY}
+      - NEXT_PUBLIC_APP_NAME=${NEXT_PUBLIC_APP_NAME}
+      - NEXT_PUBLIC_PAN=${NEXT_PUBLIC_PAN}
+      - NEXT_PUBLIC_PHONE=${NEXT_PUBLIC_PHONE}
+      - NEXT_PUBLIC_ADDRESS=${NEXT_PUBLIC_ADDRESS}
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - nextgen_prod_network
+
+  db:
+    image: postgres:16-alpine
+    container_name: nextgen_erp_db
+    restart: always
+    environment:
+      - POSTGRES_USER=${POSTGRES_USER:-nextgen_user}
+      - POSTGRES_PASSWORD=${POSTGRES_PASSWORD}
+      - POSTGRES_DB=${POSTGRES_DB:-nextgen_erp}
+    volumes:
+      - postgres_production_data:/var/lib/postgresql/data
+    networks:
+      - nextgen_prod_network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-nextgen_user} -d ${POSTGRES_DB:-nextgen_erp}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+
+  migrate:
+    image: ${DOCKER_REGISTRY_IMAGE:-ghcr.io/nischaltimsina/nextgen-erp}:${IMAGE_TAG:-latest}
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    container_name: nextgen_erp_migrate
+    command: >
+      sh -c "npx prisma generate && (npx prisma migrate deploy || npx prisma db push --accept-data-loss=false)"
+    environment:
+      - DATABASE_URL=${DATABASE_URL}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - nextgen_prod_network
+    restart: "no"
+
+volumes:
+  postgres_production_data:
+    driver: local
+
+networks:
+  nextgen_prod_network:
+    driver: bridge

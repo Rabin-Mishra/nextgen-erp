@@ -1,0 +1,49 @@
+---
+- name: NextGenERP Production Application Deployment
+  hosts: webservers
+  become: yes
+
+  vars:
+    app_directory: /opt/nextgen-erp
+
+  tasks:
+    - name: Ensure target deployment directory exists
+      file:
+        path: "{{ app_directory }}"
+        state: directory
+        owner: "{{ ansible_user }}"
+        group: docker
+        mode: '0755'
+
+    - name: Copy production Docker Compose template to target server
+      copy:
+        src: "../../docker/docker-compose.prod.yml"
+        dest: "{{ app_directory }}/docker-compose.yml"
+        owner: "{{ ansible_user }}"
+        group: docker
+
+    - name: Pull latest container images
+      shell: docker compose pull
+      args:
+        chdir: "{{ app_directory }}"
+
+    - name: Start database container and execute schema migrations
+      shell: docker compose up -d db migrate
+      args:
+        chdir: "{{ app_directory }}"
+
+    - name: Start web application container
+      shell: docker compose up -d app
+      args:
+        chdir: "{{ app_directory }}"
+
+    - name: Verify application container health status
+      shell: docker inspect --format='{{json .State.Health.Status}}' nextgen_erp_app
+      register: health_status
+      until: health_status.stdout == '"healthy"'
+      retries: 10
+      delay: 5
+
+    - name: Output deployment health report
+      debug:
+        msg: "Application successfully deployed and healthcheck returned HEALTHY."

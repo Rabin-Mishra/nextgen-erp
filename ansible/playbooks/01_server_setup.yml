@@ -1,0 +1,73 @@
+---
+- name: Server Infrastructure Hardening & Software Provisioning
+  hosts: webservers
+  become: yes
+
+  tasks:
+    - name: Update apt package cache and upgrade system packages
+      apt:
+        update_cache: yes
+        upgrade: dist
+
+    - name: Install baseline system dependencies & utilities
+      apt:
+        name:
+          - curl
+          - git
+          - ufw
+          - fail2ban
+          - ca-certificates
+          - gnupg
+          - lsb-release
+          - python3-pip
+          - awscli
+        state: present
+
+    - name: Configure UFW Firewall policies
+      ufw:
+        state: enabled
+        policy: deny
+        direction: incoming
+
+    - name: Allow SSH access in UFW
+      ufw:
+        rule: allow
+        port: '22'
+        proto: tcp
+
+    - name: Allow HTTP web traffic in UFW
+      ufw:
+        rule: allow
+        port: '80'
+        proto: tcp
+
+    - name: Allow HTTPS web traffic in UFW
+      ufw:
+        rule: allow
+        port: '443'
+        proto: tcp
+
+    - name: Enable Fail2ban service to block SSH brute-force
+      systemd:
+        name: fail2ban
+        state: started
+        enabled: yes
+
+    - name: Install Official Docker Engine & Docker Compose Plugin
+      shell: |
+        curl -fsSL https://get.docker.com -o get-docker.sh
+        sh get-docker.sh
+      args:
+        creates: /usr/bin/docker
+
+    - name: Add remote user to docker group
+      user:
+        name: "{{ ansible_user }}"
+        groups: docker
+        append: yes
+
+    - name: Ensure Docker service is enabled and running
+      systemd:
+        name: docker
+        state: started
+        enabled: yes

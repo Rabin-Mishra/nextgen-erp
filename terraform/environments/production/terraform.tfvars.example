@@ -1,0 +1,5 @@
+aws_region        = "ap-south-1"
+instance_type     = "t3.medium"
+ssh_key_name      = "nextgen-prod-key"
+allowed_ssh_cidrs = ["203.0.113.5/32"]
+backup_bucket_name = "nextgen-erp-production-backups-bucket"

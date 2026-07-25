@@ -1,0 +1,66 @@
+---
+- name: Nginx Reverse Proxy & Certbot SSL Provisioning
+  hosts: webservers
+  become: yes
+
+  tasks:
+    - name: Install Nginx & Certbot packages
+      apt:
+        name:
+          - nginx
+          - certbot
+          - python3-certbot-nginx
+        state: present
+
+    - name: Ensure Nginx service is enabled and started
+      systemd:
+        name: nginx
+        state: started
+        enabled: yes
+
+    - name: Create Nginx rate limiting and security headers config
+      copy:
+        dest: /etc/nginx/conf.d/security_headers.conf
+        content: |
+          add_header X-Frame-Options "SAMEORIGIN" always;
+          add_header X-XSS-Protection "1; mode=block" always;
+          add_header X-Content-Type-Options "nosniff" always;
+          add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+          server_tokens off;
+
+    - name: Deploy NextGenERP Nginx VirtualHost template
+      copy:
+        dest: "/etc/nginx/sites-available/nextgen-erp.conf"
+        content: |
+          server {
+              listen 80;
+              server_name {{ domain_name }};
+
+              location / {
+                  proxy_pass http://127.0.0.1:3010;
+                  proxy_http_version 1.1;
+                  proxy_set_header Upgrade $http_upgrade;
+                  proxy_set_header Connection 'upgrade';
+                  proxy_set_header Host $host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $scheme;
+                  proxy_cache_bypass $http_upgrade;
+              }
+          }
+
+    - name: Enable NextGenERP Nginx site
+      file:
+        src: /etc/nginx/sites-available/nextgen-erp.conf
+        dest: /etc/nginx/sites-enabled/nextgen-erp.conf
+        state: link
+
+    - name: Test Nginx configuration syntax
+      command: nginx -t
+      notify: Reload Nginx
+
+  handlers:
+    - name: Reload Nginx
+      systemd:
+        name: nginx
+        state: reloaded
