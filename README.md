@@ -85,8 +85,6 @@ npm run dev
 
 Open http://localhost:3000
 
-Default login: admin@nextgen.com / Admin@2026
-**Change password immediately after first login**
 
 ## Docker Deployment
 
