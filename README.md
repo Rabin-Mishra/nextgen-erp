@@ -1,4 +1,4 @@
-# NextGen Interior & Waterproofing — ERP System
+# NextGen ERP – Secure ERP for a Construction-Materials Distributor
 
 A production-grade Enterprise Resource Planning (ERP) system for a construction-materials distributor, built with **Next.js 16**, **TypeScript**, **Prisma ORM** and **PostgreSQL**. It covers inventory, purchasing, sales, project job costing, double-entry accounting and reporting, with role-based access control across every module.
 
