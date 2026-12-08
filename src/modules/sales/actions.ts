@@ -389,6 +389,7 @@ export async function createInvoice(data: CreateInvoiceInput, passedUserId?: str
 }
 
 export async function quickSale(data: QuickSaleInput, userId?: string) {
+  await checkServerPermission("sales", "create");
   const parsed = quickSaleSchema.parse(data);
   return createInvoice(
     {
@@ -861,10 +862,14 @@ export async function updateCustomer(id: string, data: UpdateCustomerInput, user
 }
 
 export async function fetchCustomerLedgerAction(customerId: string) {
+  // Reachable from the dashboard search widget (all roles with dashboard:view), so
+  // dashboard:view is required to keep that existing UI working.
+  await checkServerPermission("dashboard", "view");
   return getCustomerLedger(customerId);
 }
 
 export async function fetchUnpaidInvoicesAction(customerId: string) {
+  await checkServerPermission("sales", "view");
   const [sent, partial, overdue] = await Promise.all([
     getSalesInvoices({ customerId, status: "SENT", pageSize: 100 }),
     getSalesInvoices({ customerId, status: "PARTIAL", pageSize: 100 }),
@@ -910,11 +915,13 @@ export async function deleteCustomer(id: string, userId?: string) {
 }
 
 export async function fetchInvoiceByIdAction(id: string) {
+  await checkServerPermission("sales", "view");
   const invoice = await getInvoiceById(id);
   return serializeForClient(invoice);
 }
 
 export async function getSalesReturnDetails(returnId: string) {
+  await checkServerPermission("sales", "view");
   const db = await getDb();
   const salesReturn = await db.salesReturn.findUnique({
     where: { id: returnId },

@@ -340,6 +340,7 @@ export async function adjustInventoryQuantity(
 }
 
 export async function getInventoryAlerts() {
+  await checkServerPermission("inventory", "view");
   return fetchInventoryAlerts();
 }
 
@@ -568,6 +569,7 @@ export async function deleteBrand(id: string) {
 }
 
 export async function fetchProductDetails(productId: string) {
+  await checkServerPermission("inventory", "view");
   const db = await getDb();
   const product = await db.product.findUnique({
     where: { id: productId },

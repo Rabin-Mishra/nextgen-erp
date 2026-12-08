@@ -551,6 +551,7 @@ export async function issueSupplyToProject(data: IssueSupplyInput, userId?: stri
 }
 
 export async function fetchInvoiceByIdAction(id: string) {
+  await checkServerPermission("projects", "view");
   const { getInvoiceById } = await import("../sales/queries");
   const invoice = await getInvoiceById(id);
   return serializeForClient(invoice);

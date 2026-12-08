@@ -525,6 +525,12 @@ export async function exportAllDataAction() {
 }
 
 export async function getBusinessSettingsAction(): Promise<Record<string, string>> {
+  // Any logged-in role may read business settings: they are printed on receipts,
+  // invoice and PO PDFs that every role can generate. Writes stay SUPERADMIN/OWNER.
+  const user = await getCurrentUser();
+  if (!user) {
+    throw new Error("Unauthorized: Please log in first.");
+  }
   return await getSettings()
 }
 

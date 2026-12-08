@@ -666,6 +666,7 @@ export async function updateSupplier(id: string, data: UpdateSupplierInput, user
 }
 
 export async function getPurchaseLookups() {
+  await checkServerPermission("purchase", "view");
   const suppliersResp = await getSuppliers();
   const products = await getActiveProducts();
   return {
@@ -675,10 +676,16 @@ export async function getPurchaseLookups() {
 }
 
 export async function fetchSupplierLedger(supplierId: string) {
+  // Reachable from the dashboard search widget (all roles with dashboard:view), so
+  // dashboard:view is required to keep that existing UI working.
+  await checkServerPermission("dashboard", "view");
   return getVendorLedger(supplierId);
 }
 
 export async function fetchSupplierDetails(supplierId: string) {
+  // Reachable from the dashboard search widget (all roles with dashboard:view), so
+  // dashboard:view is required to keep that existing UI working.
+  await checkServerPermission("dashboard", "view");
   return getSupplierById(supplierId);
 }
 
@@ -850,11 +857,13 @@ export async function createPurchaseReturn(data: {
 }
 
 export async function fetchPOByIdAction(id: string) {
+  await checkServerPermission("purchase", "view");
   const order = await getPOById(id);
   return serializeForClient(order);
 }
 
 export async function getProductStockLevels(productIds: string[]) {
+  await checkServerPermission("purchase", "view");
   const db = await getDb();
   const stocks = await db.inventoryStock.findMany({
     where: { productId: { in: productIds } },
