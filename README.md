@@ -299,3 +299,5 @@ npm run backup      # back up the database
 
 **Rabin Mishra** — design, development, security and DevOps
 [rabinmishra.com.np](https://rabinmishra.com.np) · [GitHub](https://github.com/Rabin-Mishra) · [LinkedIn](https://www.linkedin.com/in/er-rabin-mishra-3782ba214/)
+
+> **Deployment note:** this repository is the portfolio copy of the project. The client's production instance is deployed from the client's own repository and Vercel account, so the deploy workflows here are disabled; CI (tests, type checks, build) still runs on every pull request and push to `main`.
