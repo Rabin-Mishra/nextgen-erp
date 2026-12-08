@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
+import { getCurrentUser } from '@/auth/session';
+import { checkServerPermission } from '@/auth/permissions.server';
 
 function csvEscape(value: any) {
   if (value === null || value === undefined) return '';
@@ -11,6 +13,14 @@ function csvEscape(value: any) {
 }
 
 export async function GET() {
+  const user = await getCurrentUser();
+  if (!user?.id) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  try {
+    await checkServerPermission('inventory', 'export');
+  } catch {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
   const db = await getDb();
 
   const rows = await db.inventoryStock.findMany({ include: { product: true, warehouse: true } });

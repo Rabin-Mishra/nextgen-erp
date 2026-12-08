@@ -323,7 +323,7 @@ export function IncomesPage({
     if (!confirm(`Delete income ${code}? This will reverse the cash book entry.`)) return;
     startTransition(async () => {
       try {
-        await deleteIncome(id, userId);
+        await deleteIncome(id);
         toast.success("Income deleted successfully!");
         router.refresh();
       } catch (err: any) {
@@ -346,7 +346,7 @@ export function IncomesPage({
           incomeDate: new Date(editDate),
           paymentMethod: editPayment as any,
           notes: editNotes || undefined,
-        }, userId);
+        });
         toast.success("Income updated successfully!");
         setEditIncome(null);
         router.refresh();

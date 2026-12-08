@@ -26,3 +26,17 @@ export async function getCurrentUser(): Promise<Session["user"] | null> {
 
 export type CurrentUser = Awaited<ReturnType<typeof getCurrentUser>>;
 
+
+/**
+ * Returns the id of the logged-in user performing a server action.
+ * The acting user is always taken from the server-side session, never from
+ * client-supplied parameters, so callers cannot impersonate other users in
+ * records (createdBy) or audit logs. Throws if nobody is logged in.
+ */
+export async function getActingUserId(): Promise<string> {
+  const user = await getCurrentUser();
+  if (!user?.id) {
+    throw new Error("Unauthorized: Please log in first.");
+  }
+  return user.id;
+}

@@ -12,7 +12,6 @@ export async function POST(req: Request) {
     const res = await adjustInventoryQuantity(
       stockId,
       Number(adjustment) || 0,
-      user.id,
       newReorderLevel !== undefined ? Number(newReorderLevel) : undefined,
       notes
     );

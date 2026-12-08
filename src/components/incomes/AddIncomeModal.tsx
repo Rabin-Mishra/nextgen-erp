@@ -43,7 +43,7 @@ export function AddIncomeModal({ userId }: AddIncomeModalProps) {
           incomeDate: new Date(incomeDate),
           paymentMethod,
           notes: notes || undefined
-        }, userId);
+        });
 
         toast.success("Operating income logged successfully! Cash book entry posted.");
         setOpen(false);

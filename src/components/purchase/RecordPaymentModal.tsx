@@ -78,7 +78,7 @@ export function RecordPaymentModal({
 
     setLoading(true);
     try {
-      await recordPurchasePayment(parsed.data, userId);
+      await recordPurchasePayment(parsed.data);
       
       toast.success("Payment recorded successfully!");
       setOpen(false);

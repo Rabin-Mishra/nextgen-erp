@@ -325,7 +325,7 @@ export function ExpensesPage({
     if (!confirm(`Delete expense ${code}? This will reverse the cash book entry.`)) return;
     startTransition(async () => {
       try {
-        await deleteExpense(id, userId);
+        await deleteExpense(id);
         toast.success("Expense deleted successfully!");
       } catch (err: any) {
         toast.error("Error: " + (err.message || "Failed to delete expense"));
@@ -347,7 +347,7 @@ export function ExpensesPage({
           expenseDate: new Date(editDate),
           paymentMethod: editPayment as any,
           notes: editNotes || undefined,
-        }, userId);
+        });
         toast.success("Expense updated successfully!");
         setEditExpense(null);
         router.refresh();

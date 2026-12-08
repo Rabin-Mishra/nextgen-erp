@@ -167,9 +167,30 @@ export async function updateUserCredentials(
 // ═══════════════════════════════════════════════════════════════
 // PASSWORD RESET ACTIONS
 // ═══════════════════════════════════════════════════════════════
+//
+// These four actions are intentionally public (the user is logged out).
+// Anti-enumeration design: requestPasswordReset, verifyOTP and resendOTP return
+// the same response shape and messages whether or not an (active) account exists
+// for the email, and responses are padded to a minimum duration. The `ref` passed
+// between pages is the base64url-encoded email the user typed, so it can be
+// produced for any input and reveals nothing the requester did not already supply.
 
 import { sendOTPEmail } from "../../lib/email";
-import crypto from "crypto";
+import crypto from "node:crypto";
+
+const OTP_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
+const OTP_MAX_ATTEMPTS = 5; // wrong guesses per OTP before it is invalidated
+const OTP_RESEND_COOLDOWN_MS = 60_000; // at most one new OTP per minute
+const OTP_MAX_PER_WINDOW = 4; // at most 4 OTPs per 30 minutes
+const OTP_WINDOW_MS = 30 * 60 * 1000;
+const MIN_RESPONSE_MS = 1500; // pad request/resend responses (timing side channel)
+const MIN_VERIFY_RESPONSE_MS = 750;
+const GENERIC_OTP_ERROR = "Invalid or expired OTP. Please check the code or request a new one.";
+
+/** Cryptographically secure 6-digit OTP (100000–999999). */
+function generateOTP(): string {
+  return crypto.randomInt(100000, 1000000).toString();
+}
 
 /** Mask email for display: r***@domain.com */
 function maskEmail(email: string): string {
@@ -178,90 +199,112 @@ function maskEmail(email: string): string {
   return user[0] + "***@" + domain;
 }
 
-// ── requestPasswordReset ────────────────────────────────────
-export async function requestPasswordReset(
-  email: string
-): Promise<{ success: boolean; ref?: string; maskedEmail?: string; error?: string }> {
-  const genericResponse = {
-    success: true,
-  };
+function normalizeEmail(email: string): string {
+  return String(email ?? "").trim().toLowerCase();
+}
 
-  const trimmedEmail = email.trim().toLowerCase();
-  if (!trimmedEmail) {
-    return genericResponse;
+function encodeRef(email: string): string {
+  return Buffer.from(email, "utf-8").toString("base64url");
+}
+
+function decodeRef(ref: string): string | null {
+  try {
+    const email = normalizeEmail(Buffer.from(String(ref ?? ""), "base64url").toString("utf-8"));
+    return email.includes("@") ? email : null;
+  } catch {
+    return null;
   }
+}
 
-  const db = await getDb();
+async function padResponse(startedAt: number, minMs: number): Promise<void> {
+  const remaining = minMs - (Date.now() - startedAt);
+  if (remaining > 0) await new Promise((resolve) => setTimeout(resolve, remaining));
+}
 
-  // 1. Find user by email (must be active)
-  const user = await db.user.findFirst({
-    where: {
-      email: { equals: trimmedEmail, mode: "insensitive" },
-      isActive: true,
-    },
+async function findActiveUserByEmail(db: any, email: string) {
+  return db.user.findFirst({
+    where: { email: { equals: email, mode: "insensitive" }, isActive: true },
   });
+}
 
-  if (!user) {
-    // Wait 1 second to prevent timing attacks
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-    return genericResponse;
+/** True when a new OTP may be issued for this user (cooldown + per-window cap). */
+async function canIssueOTP(db: any, userId: string): Promise<boolean> {
+  const latestToken = await db.passwordResetToken.findFirst({
+    where: { userId },
+    orderBy: { createdAt: "desc" },
+  });
+  if (latestToken && Date.now() - latestToken.createdAt.getTime() < OTP_RESEND_COOLDOWN_MS) {
+    return false;
   }
+  const recentCount = await db.passwordResetToken.count({
+    where: { userId, createdAt: { gte: new Date(Date.now() - OTP_WINDOW_MS) } },
+  });
+  return recentCount < OTP_MAX_PER_WINDOW;
+}
 
-  // 2. Generate 6-digit OTP
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-
-  // 3. Hash OTP
+/** Invalidate old OTPs, store a bcrypt hash of a new one, and email it. */
+async function issueOTP(db: any, user: { id: string; email: string; name: string }): Promise<boolean> {
+  const otp = generateOTP();
   const otpHash = await bcrypt.hash(otp, 12);
 
-  // 4. Delete any existing unused tokens for this user
   await db.passwordResetToken.updateMany({
     where: { userId: user.id, used: false },
     data: { used: true },
   });
-
-  // 5. Create new token record (expires in 10 minutes)
   await db.passwordResetToken.create({
-    data: {
-      userId: user.id,
-      otpHash,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000), // 10 minutes
-    },
+    data: { userId: user.id, otpHash, expiresAt: new Date(Date.now() + OTP_EXPIRY_MS) },
   });
 
-  // 6. Send OTP email via Resend
-  console.log(`[DEV ONLY] Generated OTP for ${user.email}: ${otp}`);
   const emailResult = await sendOTPEmail(user.email, otp, user.name);
-
   if (!emailResult.success) {
-    return {
-      success: false,
-      error: emailResult.error || "Failed to send OTP. Please try again.",
-    };
+    // Logged server-side only; the client always gets the generic response.
+    console.error("Password reset OTP email failed:", emailResult.error);
+    return false;
+  }
+  return true;
+}
+
+// ── requestPasswordReset ────────────────────────────────────
+export async function requestPasswordReset(
+  email: string
+): Promise<{ success: boolean; ref?: string; maskedEmail?: string; error?: string }> {
+  const startedAt = Date.now();
+  const trimmedEmail = normalizeEmail(email);
+  // Same response for existing, missing and inactive accounts.
+  const genericResponse = {
+    success: true,
+    ref: trimmedEmail ? encodeRef(trimmedEmail) : undefined,
+    maskedEmail: trimmedEmail ? maskEmail(trimmedEmail) : undefined,
+  };
+
+  try {
+    if (!trimmedEmail) return genericResponse;
+
+    const db = await getDb();
+    const user = await findActiveUserByEmail(db, trimmedEmail);
+
+    // Throttled requests silently reuse the OTP that was already sent.
+    if (user && (await canIssueOTP(db, user.id))) {
+      const sent = await issueOTP(db, user);
+      if (sent) {
+        await db.auditLog.create({
+          data: {
+            userId: user.id,
+            action: "PASSWORD_RESET_OTP_SENT",
+            module: "AUTH",
+            recordId: user.id,
+            newValues: { email: user.email, otpSent: true },
+            ipAddress: "Server-Action",
+          },
+        });
+      }
+    }
+  } catch (error) {
+    console.error("Error in requestPasswordReset:", error);
   }
 
-  // 7. Log to AuditLog
-  await db.auditLog.create({
-    data: {
-      userId: user.id,
-      action: "PASSWORD_RESET_OTP_SENT",
-      module: "AUTH",
-      recordId: user.id,
-      newValues: {
-        email: user.email,
-        otpSent: true,
-      },
-      ipAddress: "Server-Action",
-    },
-  });
-
-  // 8. Return ref (base64-encoded userId)
-  const ref = Buffer.from(user.id).toString("base64");
-
-  return {
-    success: true,
-    ref,
-    maskedEmail: maskEmail(user.email),
-  };
+  await padResponse(startedAt, MIN_RESPONSE_MS);
+  return genericResponse;
 }
 
 // ── verifyOTP ───────────────────────────────────────────────
@@ -269,73 +312,47 @@ export async function verifyOTP(
   ref: string,
   otp: string
 ): Promise<{ success: boolean; resetToken?: string; error?: string }> {
-  // 1. Decode userId from ref
-  let userId: string;
-  try {
-    userId = Buffer.from(ref, "base64").toString("utf-8");
-  } catch {
-    return { success: false, error: "Invalid request. Please start over." };
-  }
+  const startedAt = Date.now();
+  const fail = async () => {
+    await padResponse(startedAt, MIN_VERIFY_RESPONSE_MS);
+    return { success: false, error: GENERIC_OTP_ERROR };
+  };
+
+  const email = decodeRef(ref);
+  if (!email || !/^\d{6}$/.test(String(otp ?? ""))) return fail();
 
   const db = await getDb();
+  const user = await findActiveUserByEmail(db, email);
+  if (!user) return fail();
 
-  // 2. Find valid (unused, unexpired) token
+  // Find valid (unused, unexpired) token
   const tokenRecord = await db.passwordResetToken.findFirst({
-    where: {
-      userId,
-      used: false,
-      expiresAt: { gt: new Date() },
-    },
+    where: { userId: user.id, used: false, expiresAt: { gt: new Date() } },
     orderBy: { createdAt: "desc" },
   });
+  if (!tokenRecord) return fail();
 
-  if (!tokenRecord) {
-    return { success: false, error: "OTP expired or already used. Please request a new one." };
+  // Count this attempt atomically BEFORE comparing, so parallel guesses cannot
+  // exceed the limit (UPDATE ... RETURNING gives each request its own count).
+  const counted = await db.passwordResetToken.update({
+    where: { id: tokenRecord.id },
+    data: { attempts: { increment: 1 } },
+  });
+  if (counted.attempts > OTP_MAX_ATTEMPTS) {
+    await db.passwordResetToken.update({ where: { id: tokenRecord.id }, data: { used: true } });
+    return fail();
   }
 
-  // 3. Check attempt limit
-  if (tokenRecord.attempts >= 5) {
-    await db.passwordResetToken.update({
-      where: { id: tokenRecord.id },
-      data: { used: true },
-    });
-    return {
-      success: false,
-      error: "Too many wrong attempts. This OTP has been invalidated. Please request a new one.",
-    };
-  }
-
-  // 4. Compare OTP
-  const isMatch = await bcrypt.compare(otp, tokenRecord.otpHash);
-
+  const isMatch = await bcrypt.compare(String(otp), tokenRecord.otpHash);
   if (!isMatch) {
-    const newAttempts = tokenRecord.attempts + 1;
-    await db.passwordResetToken.update({
-      where: { id: tokenRecord.id },
-      data: { attempts: newAttempts },
-    });
-
-    const remaining = 5 - newAttempts;
-    if (remaining <= 0) {
-      await db.passwordResetToken.update({
-        where: { id: tokenRecord.id },
-        data: { used: true },
-      });
-      return {
-        success: false,
-        error: "Too many wrong attempts. This OTP has been invalidated.",
-      };
+    if (counted.attempts >= OTP_MAX_ATTEMPTS) {
+      await db.passwordResetToken.update({ where: { id: tokenRecord.id }, data: { used: true } });
     }
-
-    return {
-      success: false,
-      error: `Invalid OTP. ${remaining} attempt${remaining !== 1 ? "s" : ""} remaining.`,
-    };
+    return fail();
   }
 
-  // 5. OTP matches — generate a secure reset token
+  // OTP matches — generate a secure reset token (CSPRNG UUID)
   const resetToken = crypto.randomUUID();
-
   await db.passwordResetToken.update({
     where: { id: tokenRecord.id },
     data: { token: resetToken },
@@ -415,95 +432,36 @@ export async function resetPasswordWithToken(
 export async function resendOTP(
   ref: string
 ): Promise<{ success: boolean; error?: string }> {
-  // 1. Decode userId from ref
-  let userId: string;
+  const startedAt = Date.now();
+
   try {
-    userId = Buffer.from(ref, "base64").toString("utf-8");
-  } catch {
-    return { success: false, error: "Invalid request." };
-  }
-
-  const db = await getDb();
-
-  // 2. Check rate limit — find most recent token for this user
-  const latestToken = await db.passwordResetToken.findFirst({
-    where: { userId },
-    orderBy: { createdAt: "desc" },
-  });
-
-  if (latestToken) {
-    const elapsed = Date.now() - latestToken.createdAt.getTime();
-    if (elapsed < 60_000) {
-      // Less than 60 seconds since last OTP
-      const waitSec = Math.ceil((60_000 - elapsed) / 1000);
-      return {
-        success: false,
-        error: `Please wait ${waitSec} seconds before requesting another OTP.`,
-      };
+    const email = decodeRef(ref);
+    if (email) {
+      const db = await getDb();
+      const user = await findActiveUserByEmail(db, email);
+      // Unknown/inactive accounts and throttled requests get the same generic
+      // success response; the verify page already enforces a 60s countdown.
+      if (user && (await canIssueOTP(db, user.id))) {
+        const sent = await issueOTP(db, user);
+        if (sent) {
+          await db.auditLog.create({
+            data: {
+              userId: user.id,
+              action: "PASSWORD_RESET_OTP_RESENT",
+              module: "AUTH",
+              recordId: user.id,
+              newValues: { resend: true },
+              ipAddress: "Server-Action",
+            },
+          });
+        }
+      }
     }
+  } catch (error) {
+    console.error("Error in resendOTP:", error);
   }
 
-  // 3. Count total tokens in last 30 minutes (max 3 resends)
-  const thirtyMinAgo = new Date(Date.now() - 30 * 60 * 1000);
-  const recentCount = await db.passwordResetToken.count({
-    where: {
-      userId,
-      createdAt: { gte: thirtyMinAgo },
-    },
-  });
-
-  if (recentCount >= 4) {
-    return {
-      success: false,
-      error: "Too many attempts. Please start over from the forgot password page.",
-    };
-  }
-
-  // 4. Fetch user
-  const user = await db.user.findUnique({ where: { id: userId } });
-  if (!user || !user.isActive) {
-    return { success: false, error: "Account not found or inactive." };
-  }
-
-  // 5. Invalidate old tokens
-  await db.passwordResetToken.updateMany({
-    where: { userId, used: false },
-    data: { used: true },
-  });
-
-  // 6. Generate new OTP
-  const otp = Math.floor(100000 + Math.random() * 900000).toString();
-  const otpHash = await bcrypt.hash(otp, 12);
-
-  await db.passwordResetToken.create({
-    data: {
-      userId,
-      otpHash,
-      expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-    },
-  });
-
-  // 7. Send email
-  const emailResult = await sendOTPEmail(user.email, otp, user.name);
-  if (!emailResult.success) {
-    return {
-      success: false,
-      error: emailResult.error || "Failed to send OTP. Please try again.",
-    };
-  }
-
-  // 8. Log
-  await db.auditLog.create({
-    data: {
-      userId,
-      action: "PASSWORD_RESET_OTP_RESENT",
-      module: "AUTH",
-      recordId: userId,
-      newValues: { resend: true },
-      ipAddress: "Server-Action",
-    },
-  });
-
+  await padResponse(startedAt, MIN_RESPONSE_MS);
   return { success: true };
 }
 

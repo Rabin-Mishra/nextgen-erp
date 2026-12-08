@@ -43,7 +43,7 @@ export function AddExpenseModal({ userId }: AddExpenseModalProps) {
           expenseDate: new Date(expenseDate),
           paymentMethod,
           notes: notes || undefined
-        }, userId);
+        });
 
         toast.success("Operating expense logged successfully! Cash book entry posted.");
         setOpen(false);

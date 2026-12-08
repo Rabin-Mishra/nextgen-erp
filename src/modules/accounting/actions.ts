@@ -49,6 +49,7 @@ import { getCurrentUser } from "@/auth/session";
 
 // 1. PARTY LOOKUPS FOR CASHBOOK ENTRIES
 export async function getAccountingLookups() {
+  await checkServerPermission("cashbook", "view");
   const db = await getDb();
   
   const customers = await db.customer.findMany({
@@ -201,6 +202,10 @@ export async function fetchPartyLedgerAction(
   partyId: string,
   filters: { dateFrom?: string; dateTo?: string; channelType?: any; page?: number; pageSize?: number }
 ) {
+  // Also used by the customer/supplier ledger PDF/Excel export, which is reachable from
+  // the dashboard search widget (all roles with dashboard:view). Requiring ledger:view
+  // here would break that existing UI for SALES_STAFF / PURCHASE_STAFF.
+  await checkServerPermission("dashboard", "view");
   return getPartyLedger(partyType, partyId, {
     ...filters,
     dateFrom: filters.dateFrom ? new Date(filters.dateFrom) : undefined,
@@ -209,81 +214,100 @@ export async function fetchPartyLedgerAction(
 }
 
 export async function fetchLedgerSummaryAction() {
+  await checkServerPermission("ledger", "view");
   return getLedgerSummary();
 }
 
 export async function fetchCashBookSummaryAction(date: string) {
+  await checkServerPermission("cashbook", "view");
   return getCashBookSummary(date);
 }
 
 export async function fetchCashBookEntriesAction(dateFrom?: string, dateTo?: string) {
+  await checkServerPermission("cashbook", "view");
   return getCashBookEntries(dateFrom, dateTo);
 }
 
 export async function fetchDailyCashFlowAction(month: number, year: number) {
+  await checkServerPermission("cashbook", "view");
   return getDailyCashFlow(month, year);
 }
 
 export async function fetchDepreciationScheduleAction(assetId: string) {
+  await checkServerPermission("ledger", "view");
   return getDepreciationSchedule(assetId);
 }
 
 export async function fetchAssetRegisterAction() {
+  await checkServerPermission("ledger", "view");
   return getAssetRegister();
 }
 
 export async function fetchTrialBalanceAction(asOf: string) {
+  await checkServerPermission("reports", "view");
   return getTrialBalance(asOf);
 }
 
 export async function fetchPartiesBalancesAction() {
+  await checkServerPermission("ledger", "view");
   return getPartiesBalances();
 }
 
 // --- STAGE 8: REPORTS SERVER ACTIONS ---
 export async function fetchProfitLossAction(month: number, year: number) {
+  await checkServerPermission("reports", "view");
   return getProfitLossData(month, year);
 }
 
 export async function fetchTradingAccountAction(month: number, year: number) {
+  await checkServerPermission("reports", "view");
   return getTradingAccountData(month, year);
 }
 
 export async function fetchBalanceSheetAction(asOf: string) {
+  await checkServerPermission("reports", "view");
   return getBalanceSheetData(asOf);
 }
 
 export async function fetchTrialBalanceDataAction(asOf: string) {
+  await checkServerPermission("reports", "view");
   return getTrialBalanceData(asOf);
 }
 
 export async function fetchSalesSummaryAction(dateFrom: string, dateTo: string, channel?: InvoiceType) {
+  await checkServerPermission("reports", "view");
   return getSalesSummary(dateFrom, dateTo, channel);
 }
 
 export async function fetchItemWiseSalesAction(dateFrom: string, dateTo: string) {
+  await checkServerPermission("reports", "view");
   return getItemWiseSales(dateFrom, dateTo);
 }
 
 export async function fetchAgingReportAction() {
+  await checkServerPermission("reports", "view");
   return getAgingReport();
 }
 
 
 
 export async function fetchProjectProfitabilityAction() {
+  await checkServerPermission("reports", "view");
   return getProjectProfitability();
 }
 
 export async function fetchCashFlowAction(month: number, year: number) {
+  await checkServerPermission("reports", "view");
   return getCashFlowData(month, year);
 }
 
 export async function fetchPurchaseSummaryAction(dateFrom: string, dateTo: string) {
+  await checkServerPermission("reports", "view");
   return getPurchaseSummary(dateFrom, dateTo);
 }
 
 export async function fetchVendorOutstandingAction() {
+  await checkServerPermission("reports", "view");
   return getVendorOutstanding();
 }
 
@@ -332,6 +356,7 @@ export async function fetchFiscalYearReportDataAction(fiscalYearId: string) {
 }
 
 export async function fetchCapitalEntriesAction() {
+  await checkServerPermission("ledger", "view");
   const db = await getDb();
   const entries = await db.cashBookEntry.findMany({
     where: {

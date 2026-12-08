@@ -132,7 +132,7 @@ export function SupplierListTable({ suppliers: initialSuppliers, pagination, sea
 
     try {
       setDeleteLoading(true);
-      await deleteSupplier(supplierToDelete.id, userId);
+      await deleteSupplier(supplierToDelete.id);
       toast.success(`Supplier "${supplierToDelete.name}" successfully deleted.`);
       setShowDeleteModal(false);
       setSupplierToDelete(null);
@@ -158,7 +158,7 @@ export function SupplierListTable({ suppliers: initialSuppliers, pagination, sea
 
     try {
       setDeactivateLoading(true);
-      await updateSupplier(supplierToDeactivate.id, { isActive: false }, userId);
+      await updateSupplier(supplierToDeactivate.id, { isActive: false });
       toast.success(`Supplier "${supplierToDeactivate.name}" has been deactivated successfully.`);
       setShowBlockModal(false);
       setSupplierToDeactivate(null);

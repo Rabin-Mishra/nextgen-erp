@@ -16,48 +16,17 @@ import {
 import { needsReorder } from "./utils";
 import { fetchInventoryAlerts } from "./queries";
 import { revalidatePath } from "next/cache";
-import { getCurrentUser } from "@/auth/session";
+import { getActingUserId } from "@/auth/session";
 import { serializeForClient } from "@/lib/utils";
 import { checkServerPermission } from "@/auth/permissions.server";
 
 
-async function resolveUserId(db: any, userId?: string): Promise<string> {
-  const resolved = userId || (await getCurrentUser())?.id;
-  if (!resolved) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("Unauthorized");
-  }
 
-  const userExists = await db.user.findUnique({
-    where: { id: resolved },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return resolved;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("Unauthorized");
-}
-
-export async function createInventoryItem(data: CreateInventoryItemInput, userId: string) {
+export async function createInventoryItem(data: CreateInventoryItemInput) {
   await checkServerPermission("inventory", "create");
   const parsed = createInventoryItemSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const trimmedName = parsed.name.trim();
 
@@ -247,14 +216,13 @@ export async function createInventoryItem(data: CreateInventoryItemInput, userId
 export async function adjustInventoryQuantity(
   stockId: string,
   adjustment: number,
-  userId: string,
   newReorderLevel?: number,
   notes?: string
 ) {
   await checkServerPermission("inventory", "edit");
   const parsed = adjustInventoryQuantitySchema.parse({ stockId, adjustment, newReorderLevel, notes });
   const db = await getDb();
-  const activeUserId = await resolveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const existingStock = await db.inventoryStock.findUnique({
     where: { id: parsed.stockId },
@@ -340,6 +308,7 @@ export async function adjustInventoryQuantity(
 }
 
 export async function getInventoryAlerts() {
+  await checkServerPermission("inventory", "view");
   return fetchInventoryAlerts();
 }
 
@@ -351,7 +320,7 @@ export async function createCategory(data: any) {
   await checkServerPermission("inventory", "create");
   const parsed = createCategorySchema.parse(data);
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   // Check unique name
   const existing = await db.category.findUnique({ where: { name: parsed.name } });
@@ -385,7 +354,7 @@ export async function updateCategory(id: string, data: any) {
   await checkServerPermission("inventory", "edit");
   const parsed = updateCategorySchema.parse(data);
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   const existing = await db.category.findUnique({ where: { id } });
   if (!existing) {
@@ -427,7 +396,7 @@ export async function updateCategory(id: string, data: any) {
 export async function deleteCategory(id: string) {
   await checkServerPermission("inventory", "delete");
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   const category = await db.category.findUnique({ where: { id } });
   if (!category) {
@@ -463,7 +432,7 @@ export async function createBrand(data: any) {
   await checkServerPermission("inventory", "create");
   const parsed = createBrandSchema.parse(data);
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   // Check unique name
   const existing = await db.brand.findUnique({ where: { name: parsed.name } });
@@ -497,7 +466,7 @@ export async function updateBrand(id: string, data: any) {
   await checkServerPermission("inventory", "edit");
   const parsed = updateBrandSchema.parse(data);
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   const existing = await db.brand.findUnique({ where: { id } });
   if (!existing) {
@@ -539,7 +508,7 @@ export async function updateBrand(id: string, data: any) {
 export async function deleteBrand(id: string) {
   await checkServerPermission("inventory", "delete");
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   const brand = await db.brand.findUnique({ where: { id } });
   if (!brand) {
@@ -568,6 +537,7 @@ export async function deleteBrand(id: string) {
 }
 
 export async function fetchProductDetails(productId: string) {
+  await checkServerPermission("inventory", "view");
   const db = await getDb();
   const product = await db.product.findUnique({
     where: { id: productId },
@@ -610,7 +580,7 @@ export async function updateInventoryProduct(productId: string, data: {
 }) {
   await checkServerPermission("inventory", "edit");
   const db = await getDb();
-  const userId = await resolveUserId(db);
+  const userId = await getActingUserId();
 
   const product = await db.product.findUnique({
     where: { id: productId },
@@ -706,10 +676,10 @@ export async function updateInventoryProduct(productId: string, data: {
   return serializeForClient(result);
 }
 
-export async function deleteInventoryProduct(productId: string, userId: string) {
+export async function deleteInventoryProduct(productId: string) {
   await checkServerPermission("inventory", "delete");
   const db = await getDb();
-  const activeUserId = await resolveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   // Find if product exists and check relations to prevent breaking active historical ledgers
   const product = await db.product.findUnique({

@@ -152,7 +152,7 @@ export function ReceiveGoodsModal({
 
     setLoading(true);
     try {
-      await receiveGoods(parsed.data, userId);
+      await receiveGoods(parsed.data);
 
       toast.success("Goods received successfully! Cost prices saved and stock updated.");
       setOpen(false);

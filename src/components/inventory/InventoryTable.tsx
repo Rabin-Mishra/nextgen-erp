@@ -83,7 +83,7 @@ export function InventoryTable({ items, pagination, searchQuery, role }: Invento
 
     startTransition(async () => {
       try {
-        const res = await deleteInventoryProduct(productId, "");
+        const res = await deleteInventoryProduct(productId);
         if (res.success) {
           toast.success(`Product "${productName}" deleted successfully.`);
           router.refresh();

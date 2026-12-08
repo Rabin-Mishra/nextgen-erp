@@ -108,7 +108,7 @@ export function PurchaseOrderTable({ orders, pagination, searchQuery, userId, ro
     }
     setActionLoading(true);
     try {
-      await submitPurchaseOrder(id, userId);
+      await submitPurchaseOrder(id);
       toast.success(`Purchase Order ${poNumber} submitted successfully.`);
       router.refresh();
     } catch (err: any) {
@@ -125,7 +125,7 @@ export function PurchaseOrderTable({ orders, pagination, searchQuery, userId, ro
     }
     setActionLoading(true);
     try {
-      await cancelPurchaseOrder(id, userId);
+      await cancelPurchaseOrder(id);
       router.refresh();
     } catch (err: any) {
       console.error(err);
@@ -139,7 +139,7 @@ export function PurchaseOrderTable({ orders, pagination, searchQuery, userId, ro
     if (!poToDelete) return;
     setDeleteLoading(true);
     try {
-      await deletePurchaseOrder(poToDelete.id, userId);
+      await deletePurchaseOrder(poToDelete.id);
       toast.success(`Purchase Order ${poToDelete.poNumber} successfully deleted.`);
       setShowDelete(false);
       setPoToDelete(null);
