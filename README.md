@@ -8,7 +8,7 @@ A production-grade Enterprise Resource Planning (ERP) system for a construction-
 
 - [System Architecture](#️-system-architecture)
 - [Request Lifecycle](#-request-lifecycle)
-- [Security Model](#-security-model)
+- [Security](#-security)
 - [CI/CD and Deployment](#-cicd-and-deployment)
 - [Branch Strategy](#-branch-strategy)
 - [Modules](#-modules)
@@ -28,10 +28,10 @@ flowchart LR
     U["👤 User<br/>(browser)"] -->|HTTPS| EDGE
 
     subgraph VERCEL["Vercel (serverless)"]
-        EDGE["Edge proxy<br/>auth + RBAC check"] --> APP
+        EDGE["Proxy (src/proxy.ts)<br/>login + page RBAC"] --> APP
         subgraph APP["Next.js 16 App Router"]
             RSC["React Server<br/>Components"]
-            SA["Server Actions /<br/>Route Handlers"]
+            SA["Server Actions /<br/>Route Handlers<br/>(own auth checks)"]
         end
         SA --> VAL["Zod<br/>input validation"]
         VAL --> SVC["Module services<br/>(sales, inventory, ledger…)"]
@@ -51,13 +51,13 @@ flowchart LR
 
 ## 🔄 Request Lifecycle
 
-Every request passes through authentication and role-based authorisation before it reaches any business logic, and every write is validated before it reaches the database.
+Page requests are checked by the proxy (login + `view` permission for the module). The proxy does not cover `/api` routes, and server actions can be invoked directly by POST, so every server action and API route also performs its own authorisation check before touching data. The only unauthenticated entry points are the login/NextAuth handler, the password-reset actions and `/api/health`.
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor User
-    participant Proxy as Edge proxy (src/proxy.ts)
+    participant Proxy as Proxy (src/proxy.ts)
     participant Auth as Auth.js (JWT session)
     participant Action as Server Action
     participant Zod as Zod schema
@@ -73,7 +73,7 @@ sequenceDiagram
             Proxy-->>User: Redirect to /dashboard?error=unauthorized
         else Role allowed
             Proxy->>Action: Forward request with role header
-            Action->>Action: Check action-level permission (create / edit / delete / approve)
+            Action->>Action: checkServerPermission(module, action) and acting user from session
             Action->>Zod: Validate input
             alt Invalid input
                 Zod-->>User: Reject with validation error
@@ -88,19 +88,26 @@ sequenceDiagram
 
 ---
 
-## 🔐 Security Model
+## 🔐 Security
+
+The controls below are implemented in the code as of this version.
 
 | Control | Implementation |
 | --- | --- |
-| **Authentication** | Auth.js (NextAuth v5) with credential login and signed JWT sessions stored in HTTP-only cookies |
-| **Session expiry** | Sessions expire after **5 minutes of inactivity**, limiting exposure on shared or unattended machines |
-| **Password storage** | Passwords hashed and salted with **bcrypt**; plaintext is never stored |
-| **Page-level authorisation** | An edge proxy checks the user's role against the requested module on every request and redirects unauthorised users |
-| **Action-level authorisation** | A permission matrix maps each role to the actions it may perform in each module (`view`, `create`, `edit`, `delete`, `export`, `approve`) |
-| **Input validation** | **Zod** schemas validate API inputs, forms and environment variables, so malformed or malicious input is rejected at the boundary and a misconfigured deployment fails at start-up |
-| **Database access** | All queries go through Prisma's typed query builder; no raw SQL string concatenation |
-| **Secrets management** | Credentials are supplied only through environment variables and encrypted GitHub Actions secrets; never committed to the repository |
+| **Credential login** | Auth.js (NextAuth v5) Credentials provider (`src/auth.ts`). Only active users can sign in; passwords are checked with `bcrypt.compare` against bcrypt hashes. Plaintext passwords are never stored |
+| **Session lifetime** | JWT session strategy with `maxAge` of **5 minutes** (`src/auth.ts`). The dashboard layout also signs the user out after 5 minutes without keyboard/mouse activity (`InactivityTimeout`) |
+| **Page-level RBAC** | `src/proxy.ts` redirects anonymous users to `/login` and requires `view` permission on the module in the URL (`/dashboard`, `/inventory`, `/sales`, …) |
+| **Per-action authorisation** | Every exported server action in `src/modules/*/actions.ts` and every API route under `src/app/api/` checks the caller itself, using `checkServerPermission(module, action)` from `src/auth/permissions.server.ts` (or `getCurrentUser()` plus an explicit role check for user, settings and backup actions). API routes answer `401` without a session; the inventory export and lookups routes answer `403` without permission, and the create/adjust routes return `400` when the underlying action denies it |
+| **Server-side acting user** | Records (`createdBy`) and audit-log entries use the logged-in user's id from the session (`getActingUserId()` in `src/auth/session.ts`); server actions do not accept a user id from the browser |
+| **Audit logging** | Logins and logouts are written to the `AuditLog` table with browser/device details (`src/auth.ts`); password-reset OTP issue and completion are logged too |
+| **Password reset** | 6-digit OTPs from `crypto.randomInt` (CSPRNG), stored only as bcrypt hashes, valid 10 minutes, invalidated after 5 wrong attempts (counted atomically), at most one per minute and 4 per 30 minutes. The flow returns the same response whether or not an account exists or is active (no account enumeration) |
+| **Public endpoints** | Besides the login and password-reset pages, the only server-side entry points reachable without a session are `/api/auth/*` (NextAuth), the four password-reset actions and `/api/health` (returns only `status` and `timestamp`) |
+| **Guard tests** | `test/security.authorization.test.ts` (run by `npm run test` and in CI) fails if an exported server action or API route lacks an auth check, if `/api/diag` reappears, if `Math.random()` is used for OTPs/tokens, or if an action takes a client-supplied acting-user id. `test/permissions.test.ts` covers the role matrix |
+| **Database access** | Prisma's query builder; the only raw queries are parameterised tagged-template `$queryRaw` calls |
+| **Secrets** | Read from environment variables; `.env*` files (except `.env.example`) are git-ignored |
 | **Financial accuracy** | Currency, tax and stock calculations use **decimal.js** to avoid floating-point rounding errors |
+
+Known gaps are tracked in `docs/dependency-audit-2026-12-08.md` (outdated `next` / `next-auth` with published advisories).
 
 ### Roles and access
 
@@ -128,7 +135,7 @@ The exact module and action rights for each role are defined in `src/auth/permis
 
 ## 🚀 CI/CD and Deployment
 
-Every change is type-checked, tested and built before it can be deployed. Staging and production are separate environments, so untested code never reaches live users.
+The CI workflow installs, generates the Prisma client, runs the Vitest suite, type-checks and builds every push and pull request. The deploy workflows type-check and build before deploying, but they do not run the test suite or wait for CI, so require the CI check to pass on pull requests before merging to `main`. Staging and production are separate environments.
 
 ```mermaid
 flowchart LR
@@ -136,7 +143,7 @@ flowchart LR
 
     subgraph CI["CI — Test and Build (GitHub Actions)"]
         direction TB
-        C1["npm ci"] --> C2["Prisma generate"] --> C3["Vitest unit tests"] --> C4["TypeScript check"] --> C5["Production build"]
+        C1["npm ci"] --> C2["Prisma generate"] --> C2b["Prisma db push"] --> C3["Vitest unit tests"] --> C4["TypeScript check"] --> C5["Production build"]
     end
 
     CI -->|branch: staging| STG["Deploy — Staging<br/>Vercel preview + schema sync"]
@@ -146,7 +153,7 @@ flowchart LR
 
 | Workflow | Trigger | Steps |
 | --- | --- | --- |
-| **CI — Test and Build** | Push to `main`, `develop`, `staging`; pull requests to `main`, `develop` | Install → Prisma generate → unit tests → TypeScript check → build |
+| **CI — Test and Build** | Push to `main`, `develop`, `staging`; pull requests to `main`, `develop` | Install → Prisma generate → schema push (CI database) → unit tests → TypeScript check → build |
 | **Deploy — Staging** | Push to `staging` | Type check → build → deploy to Vercel preview → sync schema |
 | **Deploy — Production** | Push to `main` | Type check → build → deploy to Vercel → sync schema |
 
