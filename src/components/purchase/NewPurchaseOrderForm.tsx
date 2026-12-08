@@ -199,12 +199,12 @@ export function NewPurchaseOrderForm({ userId }: NewPurchaseOrderFormProps) {
     setSaving(true);
     try {
       // 1. Create Draft PO
-      const po = await createPurchaseOrder(parsed.data, userId);
+      const po = await createPurchaseOrder(parsed.data);
       if (!po) throw new Error("Failed to create Purchase Order");
 
       // 2. Submit if requested
       if (shouldSubmit) {
-        await submitPurchaseOrder(po.id, userId);
+        await submitPurchaseOrder(po.id);
       }
 
       toast.success(

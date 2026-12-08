@@ -4,48 +4,17 @@ import { getDb } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
 import { nextCode, serializeForClient } from "@/lib/utils";
-import { getCurrentUser } from "@/auth/session";
+import { getActingUserId } from "@/auth/session";
 import { createIncomeSchema, type CreateIncomeInput } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
 
 
-async function resolveActiveUserId(db: any, userId?: string): Promise<string> {
-  const resolved = userId || (await getCurrentUser())?.id;
-  if (!resolved) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("No active user found in the database. Please seed the database first.");
-  }
 
-  const userExists = await db.user.findUnique({
-    where: { id: resolved },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return resolved;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("No active user found in the database. Please seed the database first.");
-}
-
-export async function createIncome(data: CreateIncomeInput, userId: string) {
+export async function createIncome(data: CreateIncomeInput) {
   await checkServerPermission("incomes", "create");
   const parsed = createIncomeSchema.parse(data);
   const db = (await getDb()) as any;
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const incomeCode = await nextCode(tx, "income", "incomeCode", "INC");
@@ -96,10 +65,10 @@ export async function createIncome(data: CreateIncomeInput, userId: string) {
   return serializeForClient(result);
 }
 
-export async function deleteIncome(id: string, userId: string) {
+export async function deleteIncome(id: string) {
   await checkServerPermission("incomes", "delete");
   const db = (await getDb()) as any;
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const income = await tx.income.findUnique({ where: { id } });
@@ -129,11 +98,11 @@ export async function deleteIncome(id: string, userId: string) {
   return serializeForClient(result);
 }
 
-export async function updateIncome(id: string, data: CreateIncomeInput, userId: string) {
+export async function updateIncome(id: string, data: CreateIncomeInput) {
   await checkServerPermission("incomes", "edit");
   const parsed = createIncomeSchema.parse(data);
   const db = (await getDb()) as any;
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const existing = await tx.income.findUnique({ where: { id } });

@@ -107,7 +107,7 @@ export function POPurchaseReturnModal({ open, onOpenChange, po, userId }: POPurc
             qty: Number(itm.qty),
             unitPrice: Number(itm.unitPrice)
           }))
-        }, userId);
+        });
 
         toast.success("Purchase return recorded successfully! Dues decremented.");
         onOpenChange(false);

@@ -195,7 +195,7 @@ export function PurchaseReturnsTab({ returns: initialReturns, pagination, search
             qty: Number(itm.qty),
             unitPrice: Number(itm.unitPrice)
           }))
-        }, userId);
+        });
 
         toast.success("Purchase return recorded successfully! Dues decremented.");
         setOpen(false);

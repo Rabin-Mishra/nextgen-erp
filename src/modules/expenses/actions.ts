@@ -4,48 +4,17 @@ import { getDb } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
 import { nextCode, serializeForClient } from "@/lib/utils";
-import { getCurrentUser } from "@/auth/session";
+import { getActingUserId } from "@/auth/session";
 import { createExpenseSchema, type CreateExpenseInput } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
 
 
-async function resolveActiveUserId(db: any, userId?: string): Promise<string> {
-  const resolved = userId || (await getCurrentUser())?.id;
-  if (!resolved) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("No active user found in the database. Please seed the database first.");
-  }
 
-  const userExists = await db.user.findUnique({
-    where: { id: resolved },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return resolved;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("No active user found in the database. Please seed the database first.");
-}
-
-export async function createExpense(data: CreateExpenseInput, userId: string) {
+export async function createExpense(data: CreateExpenseInput) {
   await checkServerPermission("expenses", "create");
   const parsed = createExpenseSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const expenseCode = await nextCode(tx, "expense", "expenseCode", "EXP");
@@ -96,10 +65,10 @@ export async function createExpense(data: CreateExpenseInput, userId: string) {
   return serializeForClient(result);
 }
 
-export async function deleteExpense(id: string, userId: string) {
+export async function deleteExpense(id: string) {
   await checkServerPermission("expenses", "delete");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const expense = await tx.expense.findUnique({ where: { id } });
@@ -129,11 +98,11 @@ export async function deleteExpense(id: string, userId: string) {
   return serializeForClient(result);
 }
 
-export async function updateExpense(id: string, data: CreateExpenseInput, userId: string) {
+export async function updateExpense(id: string, data: CreateExpenseInput) {
   await checkServerPermission("expenses", "edit");
   const parsed = createExpenseSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx: any) => {
     const existing = await tx.expense.findUnique({ where: { id } });

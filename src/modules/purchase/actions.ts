@@ -22,6 +22,7 @@ import {
   type UpdateSupplierInput,
 } from "./types";
 import { checkServerPermission } from "@/auth/permissions.server";
+import { getActingUserId } from "@/auth/session";
 import { getSystemSettings } from "@/lib/settings-store";
 
 import { getPOById, getSuppliers, getActiveProducts, getVendorLedger, getSupplierById } from "./queries";
@@ -47,42 +48,12 @@ async function getLatestSupplierBalance(tx: any, supplierId: string) {
   return latest ? toDecimal(latest.runningBalance) : new Decimal(0);
 }
 
-async function resolveActiveUserId(db: any, userId: string): Promise<string> {
-  if (!userId) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("No active user found in the database. Please seed the database first.");
-  }
 
-  const userExists = await db.user.findUnique({
-    where: { id: userId },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return userId;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("No active user found in the database. Please seed the database first.");
-}
-
-export async function createPurchaseOrder(data: CreatePurchaseOrderInput, userId: string) {
+export async function createPurchaseOrder(data: CreatePurchaseOrderInput) {
   await checkServerPermission("purchase", "create");
   const parsed = createPurchaseOrderSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const settings = getSystemSettings();
@@ -151,11 +122,11 @@ export async function createPurchaseOrder(data: CreatePurchaseOrderInput, userId
   return getPOById(result.id);
 }
 
-export async function updatePurchaseOrder(id: string, data: UpdatePurchaseOrderInput, userId: string) {
+export async function updatePurchaseOrder(id: string, data: UpdatePurchaseOrderInput) {
   await checkServerPermission("purchase", "edit");
   const parsed = updatePurchaseOrderSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const po = await db.purchaseOrder.findUnique({ where: { id } });
   if (!po) throw new Error("PO not found");
@@ -268,11 +239,11 @@ export async function updatePurchaseOrder(id: string, data: UpdatePurchaseOrderI
   return getPOById(result.id);
 }
 
-export async function addPOItem(data: AddPOItemInput, userId: string) {
+export async function addPOItem(data: AddPOItemInput) {
   await checkServerPermission("purchase", "edit");
   const parsed = addPOItemSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const po = await db.purchaseOrder.findUnique({
     where: { id: parsed.purchaseOrderId },
@@ -314,10 +285,10 @@ export async function addPOItem(data: AddPOItemInput, userId: string) {
   return getPOById(result.id);
 }
 
-export async function submitPurchaseOrder(id: string, userId: string) {
+export async function submitPurchaseOrder(id: string) {
   await checkServerPermission("purchase", "edit");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
   const po = await db.purchaseOrder.findUnique({ where: { id }, include: { items: true } });
   if (!po) throw new Error("PO not found");
   if (po.status !== "DRAFT") throw new Error("Can only submit draft POs");
@@ -334,11 +305,11 @@ export async function submitPurchaseOrder(id: string, userId: string) {
   return getPOById(result.id);
 }
 
-export async function receiveGoods(data: ReceiveGoodsInput, userId: string) {
+export async function receiveGoods(data: ReceiveGoodsInput) {
   await checkServerPermission("purchase", "edit");
   const parsed = receiveGoodsSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const po = await db.purchaseOrder.findUnique({
     where: { id: parsed.purchaseOrderId },
@@ -484,11 +455,11 @@ export async function receiveGoods(data: ReceiveGoodsInput, userId: string) {
   return getPOById(result.id);
 }
 
-export async function recordPurchasePayment(data: RecordPurchasePaymentInput, userId: string) {
+export async function recordPurchasePayment(data: RecordPurchasePaymentInput) {
   await checkServerPermission("purchase", "create");
   const parsed = recordPurchasePaymentSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const po = await db.purchaseOrder.findUnique({ where: { id: parsed.purchaseOrderId }, include: { supplier: true } });
   if (!po) throw new Error("PO not found");
@@ -575,10 +546,10 @@ export async function recordPurchasePayment(data: RecordPurchasePaymentInput, us
 
 
 
-export async function cancelPurchaseOrder(id: string, userId: string) {
+export async function cancelPurchaseOrder(id: string) {
   await checkServerPermission("purchase", "delete");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
   const po = await db.purchaseOrder.findUnique({ where: { id } });
   if (!po) throw new Error("PO not found");
   if (!["DRAFT", "ORDERED"].includes(po.status)) throw new Error("Can only cancel draft or ordered POs");
@@ -594,11 +565,11 @@ export async function cancelPurchaseOrder(id: string, userId: string) {
   return getPOById(result.id);
 }
 
-export async function createSupplier(data: CreateSupplierInput, userId: string) {
+export async function createSupplier(data: CreateSupplierInput) {
   await checkServerPermission("purchase", "create");
   const parsed = createSupplierSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const code = parsed.code || (await nextCode(tx, "supplier", "code", "SUP"));
@@ -628,11 +599,11 @@ export async function createSupplier(data: CreateSupplierInput, userId: string) 
   return serializeForClient(result);
 }
 
-export async function updateSupplier(id: string, data: UpdateSupplierInput, userId: string) {
+export async function updateSupplier(id: string, data: UpdateSupplierInput) {
   await checkServerPermission("purchase", "edit");
   const parsed = updateSupplierSchema.parse(data);
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const supplier = await db.supplier.findUnique({ where: { id } });
   if (!supplier) throw new Error("Supplier not found");
@@ -689,10 +660,10 @@ export async function fetchSupplierDetails(supplierId: string) {
   return getSupplierById(supplierId);
 }
 
-export async function deleteSupplier(id: string, userId: string) {
+export async function deleteSupplier(id: string) {
   await checkServerPermission("purchase", "delete");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const supplier = await db.supplier.findUnique({ where: { id } });
   if (!supplier) throw new Error("Supplier not found");
@@ -722,10 +693,10 @@ export async function deleteSupplier(id: string, userId: string) {
   return serializeForClient(result);
 }
 
-export async function deletePurchaseOrder(id: string, userId: string) {
+export async function deletePurchaseOrder(id: string) {
   await checkServerPermission("purchase", "delete");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const po = await db.purchaseOrder.findUnique({ where: { id } });
   if (!po) throw new Error("Purchase order not found");
@@ -759,10 +730,10 @@ export async function createPurchaseReturn(data: {
   supplierId: string;
   notes: string;
   items: Array<{ productId: string; qty: number; unitPrice: number }>;
-}, userId: string) {
+}) {
   await checkServerPermission("purchase", "create");
   const db = await getDb();
-  const activeUserId = await resolveActiveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const returnNumber = await nextCode(tx, "purchaseReturn", "returnNumber", "PRN");

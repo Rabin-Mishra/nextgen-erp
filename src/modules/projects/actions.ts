@@ -1,6 +1,6 @@
 "use server";
 
-import { getCurrentUser } from "@/auth/session";
+import { getActingUserId } from "@/auth/session";
 import { getDb } from "@/lib/db";
 import { nextCode, serializeForClient } from "@/lib/utils";
 import { checkServerPermission } from "@/auth/permissions.server";
@@ -25,37 +25,6 @@ function toDecimal(value: Decimal.Value | null | undefined) {
   return new Decimal(value ?? 0);
 }
 
-async function resolveUserId(db: any, userId?: string): Promise<string> {
-  const resolved = userId || (await getCurrentUser())?.id;
-  if (!resolved) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("Unauthorized");
-  }
-
-  const userExists = await db.user.findUnique({
-    where: { id: resolved },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return resolved;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("Unauthorized");
-}
 
 
 async function latestCustomerBalance(tx: any, customerId: string) {
@@ -69,11 +38,11 @@ async function latestCustomerBalance(tx: any, customerId: string) {
   return toDecimal(customer?.openingBalance);
 }
 
-export async function createProject(data: CreateProjectInput, userId?: string) {
+export async function createProject(data: CreateProjectInput) {
   await checkServerPermission("projects", "create");
   const parsed = createProjectSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const projectCode = await nextCode(tx, "project", "projectCode", "PRJ");
@@ -187,11 +156,11 @@ export async function createProject(data: CreateProjectInput, userId?: string) {
   return serializeForClient(result);
 }
 
-export async function updateProject(id: string, data: UpdateProjectInput, userId?: string) {
+export async function updateProject(id: string, data: UpdateProjectInput) {
   await checkServerPermission("projects", "edit");
   const parsed = updateProjectSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const project = await db.project.findUnique({ where: { id } });
   if (!project) throw new Error("Project not found");
@@ -277,10 +246,10 @@ export async function updateProject(id: string, data: UpdateProjectInput, userId
   return serializeForClient(result);
 }
 
-export async function updateProjectStatus(id: string, status: ProjectStatus, userId?: string) {
+export async function updateProjectStatus(id: string, status: ProjectStatus) {
   await checkServerPermission("projects", "edit");
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const project = await db.project.findUnique({ where: { id } });
   if (!project) throw new Error("Project not found");
@@ -308,10 +277,10 @@ export async function updateProjectStatus(id: string, status: ProjectStatus, use
   return serializeForClient(result);
 }
 
-export async function closeProject(id: string, userId?: string) {
+export async function closeProject(id: string) {
   await checkServerPermission("projects", "edit");
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const project = await db.project.findUnique({ where: { id } });
   if (!project) throw new Error("Project not found");
@@ -339,11 +308,11 @@ export async function closeProject(id: string, userId?: string) {
   return serializeForClient(result);
 }
 
-export async function issueSupplyToProject(data: IssueSupplyInput, userId?: string) {
+export async function issueSupplyToProject(data: IssueSupplyInput) {
   await checkServerPermission("projects", "edit");
   const parsed = issueSupplySchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const project = await db.project.findUnique({ where: { id: parsed.projectId }, include: { client: true } });
   if (!project) throw new Error("Project not found");
@@ -557,10 +526,10 @@ export async function fetchInvoiceByIdAction(id: string) {
   return serializeForClient(invoice);
 }
 
-export async function deleteProject(id: string, userId?: string) {
+export async function deleteProject(id: string) {
   await checkServerPermission("projects", "delete");
   const db = await getDb();
-  const activeUserId = await resolveUserId(db, userId);
+  const activeUserId = await getActingUserId();
 
   const project = await db.project.findUnique({
     where: { id },

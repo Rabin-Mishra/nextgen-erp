@@ -9,7 +9,7 @@ export async function POST(req: Request) {
 
   const body = await req.json();
   try {
-    const created = await createInventoryItem(body, user.id);
+    const created = await createInventoryItem(body);
     return NextResponse.json({ data: created }, { status: 201 });
   } catch (err: any) {
     return NextResponse.json({ error: err.message ?? String(err) }, { status: 400 });

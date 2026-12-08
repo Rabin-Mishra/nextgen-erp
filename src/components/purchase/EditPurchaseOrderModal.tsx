@@ -167,8 +167,7 @@ export function EditPurchaseOrderModal({ isOpen, onClose, onSuccess, po, userId 
             conversionFactor: item.conversionFactor,
             notes: item.notes || undefined,
           })) : undefined,
-        },
-        userId
+        }
       );
 
       toast.success(`Purchase Order ${po.poNumber} updated successfully!`);

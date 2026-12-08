@@ -78,7 +78,7 @@ export function EditSupplierModal({ isOpen, onClose, onSuccess, supplier, userId
         openingBalance: parseFloat(openingBalance) || 0,
         notes: notes || undefined,
         isActive,
-      }, userId);
+      });
 
       toast.success("Supplier/Vendor details updated successfully!");
       onSuccess();

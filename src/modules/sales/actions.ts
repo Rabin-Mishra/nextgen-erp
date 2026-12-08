@@ -1,7 +1,6 @@
 "use server";
 
-import { auth } from "@/auth";
-import { getCurrentUser } from "@/auth/session";
+import { getActingUserId } from "@/auth/session";
 import { getDb } from "@/lib/db";
 import { revalidatePath } from "next/cache";
 import Decimal from "decimal.js";
@@ -34,37 +33,6 @@ function toDecimal(value: Decimal.Value | null | undefined) {
   return new Decimal(value ?? 0);
 }
 
-async function resolveUserId(db: any, userId?: string): Promise<string> {
-  const resolved = userId || (await getCurrentUser())?.id;
-  if (!resolved) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) return fallbackUser.id;
-    throw new Error("Unauthorized");
-  }
-
-  const userExists = await db.user.findUnique({
-    where: { id: resolved },
-    select: { id: true }
-  });
-
-  if (userExists) {
-    return resolved;
-  }
-
-  const fallbackUser = await db.user.findFirst({
-    where: { isActive: true },
-    select: { id: true }
-  });
-
-  if (fallbackUser) {
-    return fallbackUser.id;
-  }
-
-  throw new Error("Unauthorized");
-}
 
 function toPaymentMode(method: string): PaymentMode {
   return method === "BANK_TRANSFER" ? "BANK" : (method as PaymentMode);
@@ -112,35 +80,13 @@ async function resolveUnitPrice(tx: any, productId: string, invoiceType: Invoice
   return toDecimal(variant.projectPrice);
 }
 
-export async function createInvoice(data: CreateInvoiceInput, passedUserId?: string) {
+export async function createInvoice(data: CreateInvoiceInput) {
   await checkServerPermission("sales", "create");
-  const session = await auth()
-  if (!session?.user?.id) {
-    return { success: false, error: "Not authenticated" }
-  }
-  const sessionUserId = passedUserId || (session.user as any).id
+  // The acting user always comes from the server-side session, never from the client.
+  const userId = await getActingUserId();
 
   const parsed = createInvoiceSchema.parse(data);
   const db = await getDb();
-
-  // Validate that the user ID exists in the database to prevent stale session foreign key violations
-  const userExists = await db.user.findUnique({
-    where: { id: sessionUserId },
-    select: { id: true }
-  });
-
-  let userId = sessionUserId;
-  if (!userExists) {
-    const fallbackUser = await db.user.findFirst({
-      where: { isActive: true },
-      select: { id: true }
-    });
-    if (fallbackUser) {
-      userId = fallbackUser.id;
-    } else {
-      return { success: false, error: "Not authenticated" };
-    }
-  }
 
   if (parsed.invoiceType === "PROJECT" && !parsed.projectId) {
     throw new Error("Project invoices must be linked to a project");
@@ -388,7 +334,7 @@ export async function createInvoice(data: CreateInvoiceInput, passedUserId?: str
   return getInvoiceById(result.id);
 }
 
-export async function quickSale(data: QuickSaleInput, userId?: string) {
+export async function quickSale(data: QuickSaleInput) {
   await checkServerPermission("sales", "create");
   const parsed = quickSaleSchema.parse(data);
   return createInvoice(
@@ -400,16 +346,15 @@ export async function quickSale(data: QuickSaleInput, userId?: string) {
       initialPaymentMethod: parsed.paymentMethod,
       vatPercent: 13,
       items: parsed.items.map((item) => ({ ...item, warehouseId: parsed.warehouseId })),
-    },
-    userId
+    }
   );
 }
 
-export async function recordSalePayment(data: RecordSalePaymentInput, userId?: string) {
+export async function recordSalePayment(data: RecordSalePaymentInput) {
   await checkServerPermission("sales", "create");
   const parsed = recordSalePaymentSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const invoice = await db.salesInvoice.findUnique({ where: { id: parsed.invoiceId }, include: { customer: true } });
   if (!invoice) throw new Error("Invoice not found");
@@ -498,11 +443,11 @@ export async function recordSalePayment(data: RecordSalePaymentInput, userId?: s
   return getInvoiceById(result.id);
 }
 
-export async function createSalesReturn(data: CreateReturnInput, userId?: string) {
+export async function createSalesReturn(data: CreateReturnInput) {
   await checkServerPermission("sales", "create");
   const parsed = createReturnSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const invoice = await tx.salesInvoice.findUnique({
@@ -707,10 +652,10 @@ export async function createSalesReturn(data: CreateReturnInput, userId?: string
   return getInvoiceById(result.id);
 }
 
-export async function cancelInvoice(id: string, userId?: string) {
+export async function cancelInvoice(id: string) {
   await checkServerPermission("sales", "delete");
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
   const invoice = await db.salesInvoice.findUnique({ where: { id }, include: { items: true } });
   if (!invoice) throw new Error("Invoice not found");
   if (invoice.status !== "DRAFT") throw new Error("Only draft invoices can be cancelled");
@@ -767,11 +712,11 @@ export async function cancelInvoice(id: string, userId?: string) {
   return getInvoiceById(result.id);
 }
 
-export async function createCustomer(data: CreateCustomerInput, userId?: string) {
+export async function createCustomer(data: CreateCustomerInput) {
   await checkServerPermission("sales", "create");
   const parsed = createCustomerSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const result = await db.$transaction(async (tx) => {
     const code = parsed.code || (await nextCode(tx, "customer", "code", "CUS"));
@@ -822,11 +767,11 @@ export async function createCustomer(data: CreateCustomerInput, userId?: string)
   return serializeForClient(result);
 }
 
-export async function updateCustomer(id: string, data: UpdateCustomerInput, userId?: string) {
+export async function updateCustomer(id: string, data: UpdateCustomerInput) {
   await checkServerPermission("sales", "edit");
   const parsed = updateCustomerSchema.parse(data);
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const customer = await db.customer.findUnique({ where: { id } });
   if (!customer) throw new Error("Customer not found");
@@ -881,10 +826,10 @@ export async function fetchUnpaidInvoicesAction(customerId: string) {
   );
 }
 
-export async function deleteCustomer(id: string, userId?: string) {
+export async function deleteCustomer(id: string) {
   await checkServerPermission("sales", "delete");
   const db = await getDb();
-  const createdBy = await resolveUserId(db, userId);
+  const createdBy = await getActingUserId();
 
   const customer = await db.customer.findUnique({ where: { id } });
   if (!customer) throw new Error("Customer not found");

@@ -51,7 +51,7 @@ export function AddCustomerModal({ userId, trigger }: AddCustomerModalProps) {
         openingBalance: parseFloat(openingBalance) || 0,
         notes: notes || undefined,
         isActive: true,
-      }, userId);
+      });
 
       toast.success("New Customer account added successfully!");
       setOpen(false);
